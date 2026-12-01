@@ -269,6 +269,37 @@ def cmd_linear(args) -> None:
     _report("linear", ests, {"params": params, "training": train_info})
 
 
+def cmd_token_lengths(args) -> None:
+    """Share of documents longer than the cross-encoder's 512-token window (counts only)."""
+    from transformers import AutoTokenizer
+
+    from cull import token_lengths as TL
+    from cull.topics import REQUESTS
+
+    p = _paths()
+    qrels = D.read_qrels(p["qrels"])
+    seed = D.read_seed(p["seed"])
+    samples = _samples(qrels, seed)
+    tok = AutoTokenizer.from_pretrained(TL.MODEL)
+    ids, n = TL.doc_token_counts(p["corpus"], tok)
+    pos = {d: i for i, d in enumerate(ids)}
+    doc_over = n + 2 > TL.WINDOW
+    out = {"tokenizer": TL.MODEL, "window": TL.WINDOW, "collection_doc_alone": TL.share(doc_over), "topics": {}}
+    for t in D.TOPICS:
+        q = len(tok(REQUESTS[t], add_special_tokens=False)["input_ids"])
+        pair_over = q + n + 3 > TL.WINDOW
+        sd = np.array([pos[d] for d in sorted(D.seed_ids(seed, t))])
+        sc = np.array([pos[d] for d in samples[t].docids])
+        out["topics"][t] = {
+            "request_tokens": q,
+            "collection": {"pair": TL.share(pair_over), "doc_alone": TL.share(doc_over)},
+            "seed_set_all_labels": {"pair": TL.share(pair_over[sd]), "doc_alone": TL.share(doc_over[sd])},
+            "scored_set": {"pair": TL.share(pair_over[sc]), "doc_alone": TL.share(doc_over[sc])},
+        }
+    _write_json(p["dir"] / "token_lengths.json", out)
+    print(json.dumps(out, indent=2))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="cull")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -279,6 +310,7 @@ def main(argv: list[str] | None = None) -> None:
         ("bm25", cmd_bm25, "BM25 over the full collection + NIST toolkit cross-check"),
         ("dense", cmd_dense, "bge-small dense vectors over the scored sets"),
         ("linear", cmd_linear, "TF-IDF logistic regression on seed labels"),
+        ("token-lengths", cmd_token_lengths, "share of documents over a 512-token cross-encoder window"),
     ):
         sub.add_parser(name, help=h).set_defaults(fn=fn)
     args = ap.parse_args(argv)

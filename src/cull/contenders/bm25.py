@@ -5,43 +5,66 @@ length) are those of the 685,592 documents. A topic's scored-set scores are a
 lookup into the full-collection scores, so the sample estimate and the full run
 sent to NIST's toolkit rank the same documents with the same scores.
 
-Fixed settings (chosen before any scoring): bm25s defaults (method "lucene",
-k1=1.5, b=0.75), English stopwords, English Snowball stemmer (PyStemmer), each
-document truncated to its first MAX_CHARS characters.
+Fixed settings (chosen before any scoring): bm25s method "lucene", k1=1.5,
+b=0.75 (its defaults), English stopwords, English Snowball stemmer (PyStemmer),
+each document truncated to its first MAX_CHARS characters (affects the ~0.7% of
+documents longer than that).
+
+Memory: the corpus is ~4 GB of text. Documents are tokenised in chunks with one
+shared vocabulary and each document's token ids kept as an int32 array, which
+bm25s's index builder accepts (it iterates documents one at a time).
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 import numpy as np
 
 MAX_CHARS = 100_000
+CHUNK = 20_000
 PARAMS = {"method": "lucene", "k1": 1.5, "b": 0.75, "stopwords": "en", "stemmer": "english", "max_chars": MAX_CHARS}
 
 
-def _stemmer():
+def _tokenizer():
     import Stemmer
+    from bm25s.tokenization import Tokenizer
 
-    return Stemmer.Stemmer(PARAMS["stemmer"])
+    return Tokenizer(stemmer=Stemmer.Stemmer(PARAMS["stemmer"]), stopwords=PARAMS["stopwords"])
 
 
-def build_index(texts: Sequence[str]):
+class Index:
+    def __init__(self, tokenizer, retriever):
+        self.tokenizer = tokenizer
+        self.retriever = retriever
+
+
+def build_index(texts: Sequence[str] | Iterable[str], n: int | None = None) -> Index:
     import bm25s
 
-    stemmer = _stemmer()
-    corpus = [t[: PARAMS["max_chars"]] for t in texts]
-    tokens = bm25s.tokenize(corpus, stopwords=PARAMS["stopwords"], stemmer=stemmer, show_progress=False)
-    del corpus
+    tok = _tokenizer()
+    ids: list[np.ndarray] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        out = tok.tokenize(buf, update_vocab=True, return_as="ids", show_progress=False)
+        ids.extend(np.asarray(d, dtype=np.int32) for d in out)
+        buf.clear()
+
+    for t in texts:
+        buf.append(t[: PARAMS["max_chars"]])
+        if len(buf) >= CHUNK:
+            flush()
+    if buf:
+        flush()
+    vocab = tok.get_vocab_dict()
     retriever = bm25s.BM25(method=PARAMS["method"], k1=PARAMS["k1"], b=PARAMS["b"])
-    retriever.index(tokens, show_progress=False)
-    return retriever
+    retriever.index((ids, vocab), show_progress=False)
+    return Index(tok, retriever)
 
 
-def score_all(retriever, query: str) -> np.ndarray:
+def score_all(index: Index, query: str) -> np.ndarray:
     """BM25 score of every indexed document for `query` (index order)."""
-    import bm25s
-
-    q = bm25s.tokenize([query], stopwords=PARAMS["stopwords"], stemmer=_stemmer(), show_progress=False, return_ids=False)
-    # get_scores takes the query as a list of token strings.
-    return np.asarray(retriever.get_scores(q[0]), dtype=np.float64)
+    q = index.tokenizer.tokenize([query], update_vocab=False, return_as="string", show_progress=False)[0]
+    q = [w for w in q if w in index.retriever.vocab_dict]
+    return np.asarray(index.retriever.get_scores(q), dtype=np.float64)

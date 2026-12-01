@@ -66,6 +66,25 @@ def test_b_random_fake_near_chance(samples, topic):
 
 
 @pytest.mark.parametrize("topic", D.TOPICS)
+def test_b2_posthoc_random_fake_unbiased_over_draws(samples, topic):
+    """POST-HOC (added 2026-12-01 after rule (b) failed on 201 and 202 with seed 0).
+
+    Rule (b) as written tests one random ranking against its own bootstrap
+    interval. That interval carries the sampling noise of the judged documents,
+    not the randomness of the ranking, and recall of a random ranking is
+    right-skewed here, so one draw can sit well below chance. This checks the
+    claim (b) was meant to test: averaged over 1000 random rankings, recall@20k
+    is within 0.005 of k / (estimated scored population). Rule (b) is kept as
+    written and reported as failed.
+    """
+    import numpy as np
+
+    s = samples[topic]
+    r = np.mean([E.recall_at_k(s, E.random_scores(s, seed=i)) for i in range(1000)])
+    assert abs(r - E.K_DEFAULT / s.population_hat) <= 0.005
+
+
+@pytest.mark.parametrize("topic", D.TOPICS)
 def test_c_nist_crosscheck(topic):
     path = _data() / "results" / "nist_check.json"
     if not path.exists():

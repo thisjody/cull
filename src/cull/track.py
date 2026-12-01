@@ -2,7 +2,10 @@
 the sha256 of every input data file, recall@k per topic with its interval, wall
 time and an estimated compute cost. Never logs document text or ids.
 
-Tracking URI: $MLFLOW_TRACKING_URI, else file:~/scratch/cull/mlruns.
+Tracking store: $MLFLOW_TRACKING_URI, else a SQLite file at ~/scratch/cull/mlruns/mlflow.db
+with artifacts under ~/scratch/cull/mlruns/artifacts. Still file-backed, one file;
+MLflow 3 refuses the plain ./mlruns directory store ("maintenance mode") and
+names SQLite as the replacement.
 Code sha: $CULL_GIT_SHA (the box gets a tarball, not a clone), else `git rev-parse`.
 Cost: wall hours x $CULL_VM_USD_PER_HOUR (default 0.38, GCP on-demand n1-standard-8
 in us-central1, the box this runs on). Disk and network are not counted.
@@ -39,8 +42,15 @@ def sha256_file(path: str | Path, chunk: int = 1 << 20) -> str:
     return h.hexdigest()
 
 
+MLRUNS = Path.home() / "scratch" / "cull" / "mlruns"
+
+
 def tracking_uri() -> str:
-    return os.environ.get("MLFLOW_TRACKING_URI", "file:" + str(Path.home() / "scratch" / "cull" / "mlruns"))
+    env = os.environ.get("MLFLOW_TRACKING_URI")
+    if env:
+        return env
+    MLRUNS.mkdir(parents=True, exist_ok=True)
+    return f"sqlite:///{MLRUNS / 'mlflow.db'}"
 
 
 @contextmanager
@@ -52,6 +62,8 @@ def scoring_run(name: str, params: dict, inputs: dict[str, str | Path]):
     import mlflow
 
     mlflow.set_tracking_uri(tracking_uri())
+    if mlflow.get_experiment_by_name(EXPERIMENT) is None:
+        mlflow.create_experiment(EXPERIMENT, artifact_location=(MLRUNS / "artifacts").as_uri())
     mlflow.set_experiment(EXPERIMENT)
     t0 = time.time()
     with mlflow.start_run(run_name=name):

@@ -160,12 +160,13 @@ def cmd_bm25(args) -> None:
 
     with scoring_run("bm25", {"contender": "bm25", "k": K, **bm25.PARAMS}, _inputs("qrels", "seed", "corpus")) as log:
         t0 = time.time()
-        tbl = pq.read_table(p["corpus"], columns=["docid", "text"])
-        docids = np.asarray(tbl["docid"].to_pylist(), dtype=object)
-        texts = tbl["text"].to_pylist()
-        del tbl
-        retriever = bm25.build_index(texts)
-        del texts
+        docids = np.asarray(pq.read_table(p["corpus"], columns=["docid"])["docid"].to_pylist(), dtype=object)
+
+        def stream_texts():
+            for b in pq.ParquetFile(p["corpus"]).iter_batches(batch_size=10_000, columns=["text"]):
+                yield from b.column(0).to_pylist()
+
+        retriever = bm25.build_index(stream_texts())
         print(f"bm25 index built over {len(docids)} docs in {time.time() - t0:.0f}s", flush=True)
         pos = {d: i for i, d in enumerate(docids)}
         full: dict[int, np.ndarray] = {t: bm25.score_all(retriever, REQUESTS[t]) for t in D.TOPICS}

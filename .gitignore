@@ -1,0 +1,21 @@
+# The repo ships scripts, never data. The corpus is real people's email.
+data/
+*.parquet
+*.duckdb
+*.tar.bz2
+*.gz
+*.zip
+qrels*
+seed.csv
+runs/
+results/
+mlruns/
+mlartifacts/
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.hypothesis/
+dist/
+*.egg-info/

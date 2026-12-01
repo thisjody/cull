@@ -1,0 +1,188 @@
+"""Recall at a fixed reading budget, estimated from the track's stratified sample.
+
+TREC 2010 judged a stratified sample of each topic's 685,592 documents. A judged
+document in stratum s stands for N_s / n_s documents (N_s rows in the stratum, n_s
+of them judged). A contender scores only the judged documents (minus the topic's
+seed documents); this module turns those scores into an estimate of the recall
+the contender would reach if it ranked the whole collection and a reviewer read
+its top k.
+
+For a contender's scores over the scored set:
+  R_hat         = sum(w * rel)                       (estimated relevant documents)
+  est_rank(d)   = sum of w over scored docs ordered at or before d
+  recall@k      = sum(w * rel for docs with est_rank <= k) / R_hat
+
+Order is by score descending, ties broken by docid ascending, the same rule the
+full-collection run file uses, so the sample order is the restriction of the full
+ranking to the sample.
+
+Intervals: a stratified bootstrap. Within each stratum the scored documents are
+resampled with replacement (same count), each keeping its weight; the 2.5th and
+97.5th percentiles of recall@k over the replicates form the 95% interval.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+K_DEFAULT = 20_000
+REPS_DEFAULT = 2000
+
+
+@dataclass(frozen=True)
+class Sample:
+    """One topic's scored set: judged documents, minus excluded (seed) documents."""
+
+    topic: int
+    docids: np.ndarray  # str, sorted ascending
+    stratum: np.ndarray  # int
+    rel: np.ndarray  # int 0/1
+    weight: np.ndarray  # float, N_s / n_s
+    n_excluded: int  # judged documents removed because they are seed documents
+
+    def __len__(self) -> int:
+        return len(self.docids)
+
+    @property
+    def r_hat(self) -> float:
+        return float(np.sum(self.weight * self.rel))
+
+    @property
+    def population_hat(self) -> float:
+        return float(np.sum(self.weight))
+
+
+def stratum_weights(qrels_topic: pd.DataFrame) -> dict[int, float]:
+    """{stratum: rows in stratum / judged rows in stratum} for one topic's qrels."""
+    g = qrels_topic.groupby("stratum")["label"]
+    rows = g.size()
+    judged = g.apply(lambda x: int((x >= 0).sum()))
+    out = {}
+    for s in rows.index:
+        if judged[s] > 0:
+            out[int(s)] = float(rows[s]) / float(judged[s])
+    return out
+
+
+def build_sample(qrels_topic: pd.DataFrame, exclude: frozenset[str] | set[str]) -> Sample:
+    """Scored set for one topic: judged rows (label 0/1) whose docid is not in `exclude`.
+
+    Weights come from the full judged sample (the design the assessors drew);
+    excluded documents are then dropped. With the original weights, the sum over
+    the remaining documents is an unbiased estimate over the non-excluded part of
+    the collection (domain estimation under stratified sampling).
+    """
+    topics = qrels_topic["topic"].unique()
+    if len(topics) != 1:
+        raise ValueError("build_sample takes one topic's qrels")
+    w = stratum_weights(qrels_topic)
+    judged = qrels_topic[qrels_topic["label"] >= 0]
+    keep = ~judged["docid"].isin(exclude)
+    s = judged[keep].sort_values("docid")
+    return Sample(
+        topic=int(topics[0]),
+        docids=s["docid"].to_numpy(dtype=object),
+        stratum=s["stratum"].to_numpy(dtype=np.int64),
+        rel=s["label"].to_numpy(dtype=np.int64),
+        weight=s["stratum"].map(w).to_numpy(dtype=np.float64),
+        n_excluded=int((~keep).sum()),
+    )
+
+
+def rank_order(scores: np.ndarray, docids: np.ndarray) -> np.ndarray:
+    """Indices ordering by score descending, ties by docid ascending."""
+    scores = np.asarray(scores, dtype=np.float64)
+    if np.isnan(scores).any():
+        raise ValueError("scores contain NaN")
+    # lexsort sorts by the last key first.
+    return np.lexsort((np.asarray(docids, dtype=str), -scores))
+
+
+def _recall_sorted(w_sorted: np.ndarray, rel_sorted: np.ndarray, k: float) -> float:
+    r_hat = float(np.sum(w_sorted * rel_sorted))
+    if r_hat <= 0:
+        return float("nan")
+    est_rank = np.cumsum(w_sorted)
+    inside = est_rank <= k
+    return float(np.sum(w_sorted[inside] * rel_sorted[inside]) / r_hat)
+
+
+def recall_at_k(sample: Sample, scores: np.ndarray, k: float = K_DEFAULT) -> float:
+    """Point estimate of recall@k for a contender's scores over `sample` (same order)."""
+    scores = np.asarray(scores)
+    if len(scores) != len(sample):
+        raise ValueError("one score per document in the sample")
+    o = rank_order(scores, sample.docids)
+    return _recall_sorted(sample.weight[o], sample.rel[o], k)
+
+
+@dataclass(frozen=True)
+class Estimate:
+    topic: int
+    k: float
+    recall: float
+    lo: float
+    hi: float
+    r_hat: float
+    n_scored: int
+    reps: int
+    seed: int
+
+    def as_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+def bootstrap_recall(
+    sample: Sample,
+    scores: np.ndarray,
+    k: float = K_DEFAULT,
+    reps: int = REPS_DEFAULT,
+    seed: int = 0,
+    level: float = 0.95,
+) -> Estimate:
+    """recall@k with a seeded stratified-bootstrap interval."""
+    scores = np.asarray(scores)
+    if len(scores) != len(sample):
+        raise ValueError("one score per document in the sample")
+    o = rank_order(scores, sample.docids)
+    w = sample.weight[o]
+    rel = sample.rel[o]
+    strat = sample.stratum[o]
+    point = _recall_sorted(w, rel, k)
+
+    rng = np.random.default_rng(seed)
+    positions_by_stratum = [np.flatnonzero(strat == s) for s in np.unique(strat)]
+    vals = np.empty(reps)
+    for r in range(reps):
+        idx = np.concatenate(
+            [p[rng.integers(0, len(p), size=len(p))] for p in positions_by_stratum]
+        )
+        idx.sort()  # positions in the ranked order; sorting keeps the ranking
+        vals[r] = _recall_sorted(w[idx], rel[idx], k)
+    vals = vals[~np.isnan(vals)]
+    a = (1 - level) / 2
+    lo, hi = (np.quantile(vals, [a, 1 - a]) if len(vals) else (float("nan"), float("nan")))
+    return Estimate(
+        topic=sample.topic,
+        k=k,
+        recall=point,
+        lo=float(lo),
+        hi=float(hi),
+        r_hat=sample.r_hat,
+        n_scored=len(sample),
+        reps=reps,
+        seed=seed,
+    )
+
+
+def perfect_scores(sample: Sample) -> np.ndarray:
+    """Fake contender: judged relevant documents first."""
+    return sample.rel.astype(np.float64)
+
+
+def random_scores(sample: Sample, seed: int = 0) -> np.ndarray:
+    """Fake contender: uniform random scores."""
+    return np.random.default_rng(seed).random(len(sample))

@@ -1,0 +1,52 @@
+[project]
+name = "cull"
+version = "0.1.0"
+description = "Recall at a 3% reading budget on the TREC 2010 Legal Track learning task: keyword, vectors, a linear model, and (later) Claude."
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "numpy>=1.26",
+  "pandas>=2.2",
+  "pyarrow>=15",
+  "scikit-learn>=1.4",
+  "bm25s>=0.2.6",
+  "PyStemmer>=2.2",
+]
+
+[project.optional-dependencies]
+dense = [
+  "sentence-transformers>=3.0",
+  "torch>=2.3",
+]
+track = [
+  "mlflow>=2.14",
+]
+dev = [
+  "pytest>=8",
+  "hypothesis>=6.100",
+]
+
+[project.scripts]
+cull = "cull.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cull"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+markers = [
+  "data: needs the downloaded corpus and judgments (set CULL_DATA); skipped otherwise",
+]

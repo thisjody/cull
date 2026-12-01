@@ -68,7 +68,7 @@ def _corpus_id_set() -> set[str]:
     return set(corpus_ids(_paths()["corpus"]))
 
 
-def _estimates(samples, scores_by_topic, reps=E.REPS_DEFAULT, seed=0) -> list[E.Estimate]:
+def _estimates(samples, scores_by_topic, reps=E.REPS_DEFAULT, seed=E.SEED_DEFAULT) -> list[E.Estimate]:
     return [E.bootstrap_recall(samples[t], scores_by_topic[t], k=K, reps=reps, seed=seed) for t in D.TOPICS]
 
 
@@ -158,7 +158,10 @@ def cmd_bm25(args) -> None:
     samples = _samples(qrels, seed)
     samples_all = _samples(qrels, seed, exclude_seeds=False)
 
-    with scoring_run("bm25", {"contender": "bm25", "k": K, **bm25.PARAMS}, _inputs("qrels", "seed", "corpus")) as log:
+    from cull.nist import TOOLKIT_FILES
+
+    inputs = {**_inputs("qrels", "seed", "corpus"), **{f: p["raw"] / f for f in TOOLKIT_FILES}}
+    with scoring_run("bm25", {"contender": "bm25", "k": K, **bm25.PARAMS}, inputs) as log:
         t0 = time.time()
         docids = np.asarray(pq.read_table(p["corpus"], columns=["docid"])["docid"].to_pylist(), dtype=object)
 
@@ -172,48 +175,49 @@ def cmd_bm25(args) -> None:
         full: dict[int, np.ndarray] = {t: bm25.score_all(retriever, REQUESTS[t]) for t in D.TOPICS}
 
         def lookup(sample: E.Sample, t: int) -> np.ndarray:
-            s = np.array([full[t][pos[d]] if d in pos else -np.inf for d in sample.docids])
-            return s
+            return np.array([full[t][pos[d]] if d in pos else -np.inf for d in sample.docids])
 
         sc = {t: lookup(samples[t], t) for t in D.TOPICS}
         ests = _estimates(samples, sc)
         log(ests)
-    _save_scores("bm25", samples, sc)
-    _report("bm25", ests, {"params": bm25.PARAMS, "missing_scored_docs": {t: int(np.isinf(sc[t]).sum()) for t in D.TOPICS}})
+        _save_scores("bm25", samples, sc)
+        _report("bm25", ests, {"params": bm25.PARAMS, "missing_scored_docs": {t: int(np.isinf(sc[t]).sum()) for t in D.TOPICS}})
 
-    # Same scores over all judged documents (no seed exclusion): the population NIST evaluates.
-    sc_all = {t: lookup(samples_all[t], t) for t in D.TOPICS}
-    ests_all = _estimates(samples_all, sc_all)
-    _report("bm25-all-judged", ests_all)
+        # Same scores over all judged documents (no seed exclusion): the population NIST evaluates.
+        sc_all = {t: lookup(samples_all[t], t) for t in D.TOPICS}
+        ests_all = _estimates(samples_all, sc_all)
+        log(ests_all, prefix="all_judged.")
+        _report("bm25-all-judged", ests_all)
 
-    # Full run for NIST's toolkit. qrels documents absent from the corpus go at the bottom.
-    runs = {}
-    for t in D.TOPICS:
-        qids = qrels.loc[qrels["topic"] == t, "docid"].to_numpy(dtype=object)
-        missing = np.array([d for d in qids if d not in pos], dtype=object)
-        floor = float(full[t].min()) - 1.0
-        runs[t] = (
-            np.concatenate([docids, missing]),
-            np.concatenate([full[t], np.full(len(missing), floor)]),
-        )
-    p["nist"].mkdir(parents=True, exist_ok=True)
-    run_path = p["nist"] / "cullbm25A"
-    nist.write_run(run_path, runs, "cullbm25A")
-    table = nist.run_toolkit(p["raw"], p["qrels"], run_path, p["nist"])
-    official = nist.parse_table(table, k=K)
-    check = {}
-    for e_all, e in zip(ests_all, ests, strict=True):
-        t = e.topic
-        check[t] = {
-            "nist_recall_at_20k": official[t]["recall"],
-            "nist_n_ranked": official[t]["n"],
-            "nist_r_total": official[t]["r_total"],
-            "ours_all_judged": e_all.as_dict(),
-            "ours_seed_excluded": e.as_dict(),
-            "abs_diff_all_judged": abs(official[t]["recall"] - e_all.recall),
-        }
-        print(f"nist-check topic {t}: NIST {official[t]['recall']:.3f}  ours(all judged) {e_all.recall:.3f} [{e_all.lo:.3f}, {e_all.hi:.3f}]  ours(seed-excluded) {e.recall:.3f}")
-    _write_json(p["results"] / "nist_check.json", check)
+        # Full run for NIST's toolkit. qrels documents absent from the corpus go at the bottom.
+        runs = {}
+        for t in D.TOPICS:
+            qids = qrels.loc[qrels["topic"] == t, "docid"].to_numpy(dtype=object)
+            missing = np.array([d for d in qids if d not in pos], dtype=object)
+            floor = float(full[t].min()) - 1.0
+            runs[t] = (
+                np.concatenate([docids, missing]),
+                np.concatenate([full[t], np.full(len(missing), floor)]),
+            )
+        p["nist"].mkdir(parents=True, exist_ok=True)
+        run_path = p["nist"] / "cullbm25A"
+        nist.write_run(run_path, runs, "cullbm25A")
+        table = nist.run_toolkit(p["raw"], p["qrels"], run_path, p["nist"])
+        official = nist.parse_table(table, k=K)
+        check = {}
+        for e_all, e in zip(ests_all, ests, strict=True):
+            t = e.topic
+            check[t] = {
+                "nist_recall_at_20k": official[t]["recall"],
+                "nist_n_ranked": official[t]["n"],
+                "nist_r_total": official[t]["r_total"],
+                "ours_all_judged": e_all.as_dict(),
+                "ours_seed_excluded": e.as_dict(),
+                "abs_diff_all_judged": abs(official[t]["recall"] - e_all.recall),
+            }
+            log.metrics({f"nist.recall_at_20k.{t}": official[t]["recall"], f"nist.abs_diff_all_judged.{t}": check[t]["abs_diff_all_judged"]})
+            print(f"nist-check topic {t}: NIST {official[t]['recall']:.3f}  ours(all judged) {e_all.recall:.3f} [{e_all.lo:.3f}, {e_all.hi:.3f}]  ours(seed-excluded) {e.recall:.3f}")
+        _write_json(p["results"] / "nist_check.json", check)
 
 
 def cmd_dense(args) -> None:

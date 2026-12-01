@@ -30,6 +30,8 @@ import pandas as pd
 
 K_DEFAULT = 20_000
 REPS_DEFAULT = 2000
+SEED_DEFAULT = 0
+LEVEL_DEFAULT = 0.95
 
 
 @dataclass(frozen=True)
@@ -140,8 +142,8 @@ def bootstrap_recall(
     scores: np.ndarray,
     k: float = K_DEFAULT,
     reps: int = REPS_DEFAULT,
-    seed: int = 0,
-    level: float = 0.95,
+    seed: int = SEED_DEFAULT,
+    level: float = LEVEL_DEFAULT,
 ) -> Estimate:
     """recall@k with a seeded stratified-bootstrap interval."""
     scores = np.asarray(scores)

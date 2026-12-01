@@ -40,6 +40,12 @@ relevant documents do they find? Every number comes with a 95% interval.
     387 (202).
   - `$CULL_DATA/coverage.json` holds the per-stratum counts.
 
+- **Token lengths** (`cull token-lengths`, `cull.token_lengths`). The share of
+  documents longer than 512 tokens under the `cross-encoder/ms-marco-MiniLM-L-6-v2`
+  tokenizer: for the document alone, and with the request in front, as a
+  cross-encoder sees it. Counts are given for the collection, each seed set and
+  each scored set, in `$CULL_DATA/token_lengths.json`.
+
 ## Requests (`cull.topics`)
 
 The query is the numbered request paragraph from the 2009 Complaint J (the
@@ -85,19 +91,21 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     512 word pieces are read.
   - The query carries the model card's retrieval instruction.
   - Score: cosine similarity.
-  - Only the scored sets are embedded (7,592 distinct documents).
+  - Only the scored sets are embedded (7,378 distinct documents).
   - The model revision is logged.
 - **Linear.** TF-IDF (fitted on the training documents only, sublinear tf,
   English stop words), then logistic regression (C=1, `class_weight=balanced`,
-  liblinear). It trains on the topic's 0/1 seed documents only; `fit` refuses
-  any other id.
+  liblinear; each document truncated to 100k characters). It trains on the
+  topic's 0/1 seed documents only; `fit` refuses any other id.
 
 ## Tracking (`cull.track`)
 
 MLflow, in a SQLite file at `~/scratch/cull/mlruns/mlflow.db`. MLflow 3 refuses
 the plain directory store. Each run records:
-- parameters and the git sha;
-- the sha256 of each input file (qrels, seed, corpus.parquet);
+- parameters (including the bootstrap reps, seed and level) and the git sha;
+- the sha256 of each input file (qrels, seed, corpus.parquet, and for BM25 the
+  three NIST toolkit files);
+- for BM25, the all-judged estimate and NIST's recall@20k per topic;
 - recall@20k with its interval per topic, plus R_hat and n;
 - wall time, and cost estimated as wall hours x $0.38, the on-demand
   n1-standard-8 rate.
@@ -114,7 +122,10 @@ It never logs text or document ids.
   linear, the estimator and the run-file writer.
 - `test_formats.py`: the format checks.
 - `test_pass_rules.py` (marker `data`): the step-4 pass rules on the real data,
-  written before any run.
+  written before any run. Rule (b) failed as written on 201 and 202 and is
+  kept as written; `test_b2` was added after that failure and is labelled
+  post-hoc.
+- `test_track.py`: what an MLflow run records.
 
 CI (`.github/workflows/ci.yml`) runs everything except the `data` tests.
 

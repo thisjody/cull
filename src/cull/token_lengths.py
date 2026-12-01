@@ -6,9 +6,10 @@ document) pair is longer than 512 tokens when
     len(request tokens) + len(document tokens) + 3 > 512.
 The document alone, "[CLS] document [SEP]", is longer than 512 when
     len(document tokens) + 2 > 512.
-Token counts are exact: each document's first PREFIX_CHARS characters are
-tokenised, and only documents whose prefix does not already settle the question
-are tokenised in full.
+The over/under-512 split is exact: each document's first PREFIX_CHARS
+characters are tokenised, and only documents whose prefix does not already
+settle the question are tokenised in full. A stored count above 512 can
+therefore be a lower bound (the prefix's count), not the full length.
 """
 
 from __future__ import annotations

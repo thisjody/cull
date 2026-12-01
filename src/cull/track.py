@@ -53,13 +53,37 @@ def tracking_uri() -> str:
     return f"sqlite:///{MLRUNS / 'mlflow.db'}"
 
 
+class _Logger:
+    """Callable logger for one run: log(estimates, prefix=""), log.metrics({...})."""
+
+    def __init__(self, mlflow):
+        self._m = mlflow
+
+    def __call__(self, estimates, prefix: str = "") -> None:
+        for e in estimates:
+            t = e.topic
+            self._m.log_metric(f"{prefix}recall_at_20k.{t}", e.recall)
+            self._m.log_metric(f"{prefix}recall_at_20k.{t}.lo95", e.lo)
+            self._m.log_metric(f"{prefix}recall_at_20k.{t}.hi95", e.hi)
+            self._m.log_metric(f"{prefix}r_hat.{t}", e.r_hat)
+            self._m.log_metric(f"{prefix}n_scored.{t}", e.n_scored)
+
+    def metrics(self, values: dict[str, float]) -> None:
+        for k, v in values.items():
+            self._m.log_metric(k, float(v))
+
+
 @contextmanager
 def scoring_run(name: str, params: dict, inputs: dict[str, str | Path]):
-    """Context manager yielding a `log(estimates)` callable.
+    """Context manager yielding a logger (see _Logger).
 
     `inputs` maps a label to a data file; each file's sha256 is logged as a tag.
+    The bootstrap settings every interval uses are logged on every run. Wall time
+    and cost are logged even if the body raises.
     """
     import mlflow
+
+    from cull.estimator import LEVEL_DEFAULT, REPS_DEFAULT, SEED_DEFAULT
 
     mlflow.set_tracking_uri(tracking_uri())
     if mlflow.get_experiment_by_name(EXPERIMENT) is None:
@@ -70,18 +94,11 @@ def scoring_run(name: str, params: dict, inputs: dict[str, str | Path]):
         mlflow.set_tag("git_sha", git_sha())
         for label, path in inputs.items():
             mlflow.set_tag(f"sha256.{label}", sha256_file(path))
-        mlflow.log_params({k: str(v) for k, v in params.items()})
-
-        def log(estimates) -> None:
-            for e in estimates:
-                t = e.topic
-                mlflow.log_metric(f"recall_at_20k.{t}", e.recall)
-                mlflow.log_metric(f"recall_at_20k.{t}.lo95", e.lo)
-                mlflow.log_metric(f"recall_at_20k.{t}.hi95", e.hi)
-                mlflow.log_metric(f"r_hat.{t}", e.r_hat)
-                mlflow.log_metric(f"n_scored.{t}", e.n_scored)
-
-        yield log
-        wall = time.time() - t0
-        mlflow.log_metric("wall_seconds", wall)
-        mlflow.log_metric("compute_usd_est", wall / 3600 * VM_USD_PER_HOUR)
+        boot = {"bootstrap_reps": REPS_DEFAULT, "bootstrap_seed": SEED_DEFAULT, "interval_level": LEVEL_DEFAULT}
+        mlflow.log_params({k: str(v) for k, v in {**boot, **params}.items()})
+        try:
+            yield _Logger(mlflow)
+        finally:
+            wall = time.time() - t0
+            mlflow.log_metric("wall_seconds", wall)
+            mlflow.log_metric("compute_usd_est", wall / 3600 * VM_USD_PER_HOUR)

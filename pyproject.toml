@@ -9,13 +9,14 @@ dependencies = [
   "pandas>=2.2",
   "pyarrow>=15",
   "scikit-learn>=1.4",
-  "bm25s>=0.2.6",
+  "bm25s>=0.3.17",
   "PyStemmer>=2.2",
 ]
 
 [project.optional-dependencies]
 dense = [
   "sentence-transformers>=3.0",
+  "transformers>=4.40",
   "torch>=2.3",
 ]
 track = [

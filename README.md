@@ -7,7 +7,10 @@ The data is the TREC 2010 Legal Track learning task: the EDRM Enron v2 collectio
 (685,592 emails and attachments), the track's seed labels, and the relevance
 judgments the track's assessors made. On requests **206, 201 and 202**, this
 repo estimates each contender's **recall at k = 20,000** (3% of the collection)
-with a 95% interval, using the track's own stratified-sample estimator. The
+with a 95% interval, from the track's stratified judged sample. The
+estimator weights each judged document as the track does but has to estimate
+ranks from the sample; NIST's own toolkit, which knows the true ranks, is run
+on a full BM25 ranking as a cross-check. The
 contenders so far:
 
 - BM25 keyword search (`bm25s`), with the request text as the query;
@@ -22,7 +25,7 @@ code writes document text to logs, MLflow or results.
 
 ## Requirements
 
-- Linux or macOS, Python 3.11, [uv](https://docs.astral.sh/uv/);
+- Linux (macOS needs GNU coreutils for `sha256sum`), bash, Python 3.11, [uv](https://docs.astral.sh/uv/);
 - `curl`, `gunzip` and `sha256sum`; `gcc` and `join` (coreutils) for NIST's scorer;
 - about 6 GB free disk space and 16 GB of RAM for the full BM25 index.
 
@@ -34,7 +37,8 @@ bash scripts/fetch.sh ~/scratch/cull-data      # default directory if omitted
 
 This downloads the corpus text (`edrmv2txt-v2.tar.bz2`, 596 MB), the judgments
 (`qrels.t10legallearn.gz`), the seed set (`seed.csv`) and NIST's scoring
-toolkit (`dolegal10eval`, `calc1.c`, `calc2.c`) into `<dir>/raw/`, and writes
+toolkit (`dolegal10eval`, `calc1.c`, `calc2.c`), plus NIST's `readme.txt` and the
+official 2010 results (`t10legallearn-results.zip`), into `<dir>/raw/`, and writes
 `<dir>/SHA256SUMS`. The digests this project used (2026-12-01):
 
 ```
@@ -63,6 +67,7 @@ uv run python -m cull fakes      # perfect and random fake contenders
 uv run python -m cull bm25       # full-collection BM25 + NIST toolkit cross-check
 uv run python -m cull linear     # TF-IDF logistic regression on seed labels
 uv run python -m cull dense      # bge-small vectors (needs --extra dense)
+uv run python -m cull token-lengths  # share of docs over a 512-token cross-encoder window (needs --extra dense)
 
 uv run pytest                    # unit, leakage and synthetic smoke tests
 uv run pytest -m data            # step-4 pass rules on the real data (needs CULL_DATA)

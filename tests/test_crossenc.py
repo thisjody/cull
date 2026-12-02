@@ -236,3 +236,11 @@ def test_run_record_written_when_the_job_fails(tmp_path, monkeypatch):
     recs = [json.loads(f.read_text()) for f in (work / "out").glob("run_*.json")]
     assert len(recs) == 1
     assert recs[0]["status"] == "failed" and recs[0]["seconds"] >= 0
+
+
+def test_score_max_pools_known_window_logits(monkeypatch):
+    """Known logits, so the best window is not the first: max-pooling, not truncation."""
+    known = np.array([1.0, 5.0, 2.0, -3.0, 0.5, 7.0])
+    monkeypatch.setattr(X, "window_logits", lambda model, windows, *a, **k: known[: len(windows)])
+    docs = [[np.zeros(3)] * 3, [np.zeros(3)], [np.zeros(3)] * 2]
+    assert X.score(None, docs, 1, 0, "cpu").tolist() == [5.0, -3.0, 7.0]

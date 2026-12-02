@@ -1,0 +1,18 @@
+# Vertex AI custom job for contender 3, one request per job (run the three at once if quota allows).
+#   gcloud ai custom-jobs create --project <project> --region us-central1 --display-name cull-crossenc-<topic> --config vertex/job.yaml
+# Replace <image>, <bucket> and <topic>. The work directory holds in/ from `cull crossenc-prep`;
+# Vertex mounts the bucket at /gcs/<bucket>. Delete in/texts.parquet when the jobs finish.
+workerPoolSpecs:
+  - machineSpec:
+      machineType: g2-standard-8
+      acceleratorType: NVIDIA_L4
+      acceleratorCount: 1
+    replicaCount: 1
+    diskSpec:
+      bootDiskType: pd-ssd
+      bootDiskSizeGb: 100
+    containerSpec:
+      imageUri: <image>
+      args: ["crossenc-run", "--work", "/gcs/<bucket>/work", "--device", "cuda", "--revision", "233902d25c440f23af6f7d6e94d2946bac0bee0a", "--topics", "<topic>"]
+scheduling:
+  strategy: SPOT

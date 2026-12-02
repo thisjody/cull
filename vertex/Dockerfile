@@ -24,5 +24,10 @@ RUN TV=$(.venv/bin/python -c "import torch; print(torch.__version__.split('+')[0
     done && .venv/bin/python -c "import torch; print('torch', torch.__version__, 'cuda', torch.version.cuda)"
 ENV HF_HOME=/opt/hf
 RUN test -n "${MODEL_REVISION}" && .venv/bin/python -c "import sys; from huggingface_hub import snapshot_download; print(snapshot_download('cross-encoder/ms-marco-MiniLM-L-6-v2', revision=sys.argv[1]))" "${MODEL_REVISION}"
-ENV HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
+# Vertex mounts the host's NVIDIA driver at /usr/local/nvidia; a plain Python
+# base image does not put it on the library path, and torch then finds no driver.
+ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib64:/usr/local/nvidia/lib PATH=/usr/local/nvidia/bin:$PATH
+# transformers 5 swaps in Hub-downloaded kernels on CUDA; off, so the GPU runs
+# the stock PyTorch layers, as lid's CPU runs do (and the image stays offline).
+ENV USE_HUB_KERNELS=NO HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "cull"]

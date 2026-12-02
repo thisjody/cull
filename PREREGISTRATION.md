@@ -107,6 +107,11 @@ check how often the 95% intervals contain the true value. Fixed now:
   recall, and (b) the paired-difference interval contains the true difference.
   500 simulations per request and bulk rate, seed 20261202.
 - Nothing is tuned to these rates. They are reported as they come out.
+- *Clarification, 2026-12-02 ~01:25Z, before the simulation ran (from the
+  code review):* the two shapes draw independent Normal(0, 1) noise, as two
+  separate systems would. The bulk rates use every judged document in the
+  stratum, seed documents included (the simulated lake has no seed set), so
+  they can differ slightly from the scored-set n_b, r_b of rule (ii).
 
 ### The rule (b) story, as it happened
 

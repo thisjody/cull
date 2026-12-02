@@ -2,8 +2,9 @@
 
 Status 2026-12-02: plan steps 0, 0b and 3 to 7 are built (repo, tracking, data,
 scorer, BM25, dense, linear, the PyTorch fine-tune), plus Amendment 1 and the
-chunked windows (PREREGISTRATION.md). Not yet built: Claude via judge-kit, the
-hybrid and the write-up.
+chunked windows (PREREGISTRATION.md). Claude has its step-9 pilot only. Not yet
+built: Claude's tuning, sealed check and test-sample run, the hybrid and the
+write-up.
 
 ## The question
 
@@ -151,6 +152,32 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     torch at the same version from PyTorch's CUDA index, TF32 matmuls on, and
     the model revision baked in. GPU arithmetic is not bit-reproducible.
 
+- **Claude** (`cull.contenders.claude_judge`; plan step 9, the pilot, so far).
+  One headless `claude -p` call per document, on the Claude subscription, in a
+  fresh empty directory with judge-kit's lockdown flags (no tools, MCP servers,
+  settings or saved session). `--system-prompt` replaces Claude Code's own
+  prompt with the draft rubric, the request and, for 201, Complaint J's
+  definition of Prepay Transactions (paragraph 10). Model `claude-sonnet-5-5`,
+  effort `low`; the thinking tokens each call used are recorded. The document
+  goes on stdin, cut where the cross-encoder stops reading (16 windows). The
+  reply must be JSON {responsive, confidence 0-100, reason}; anything else is
+  an error, not a guess. Reasons stay in the private judgments file beside the
+  data, never in logs, MLflow or the repo.
+  - **Sealed split (judge-kit, pinned commit).** Per request, the 0/1 seed
+    documents split 60/40 into tune and held-out (seed 1, stratified by label);
+    the held-out ids are sealed by hash before any prompt runs. A rerun checks
+    the sealed split rather than resealing.
+  - **Pilot** (`cull claude-pilot`): 50 tune-split documents, spread over
+    request and label, each judged twice, 4 calls at a time. It reports wall
+    time, errors, tokens, self-agreement and agreement with the seed labels
+    (Wilson intervals), and projects the full run's hours and the full-lake
+    API-equivalent cost (Sonnet 5.5, list and batch). Tokens: the CLI caches
+    the prompt, so a call's prompt is input + cache creation + cache read; the
+    CLI's own overhead is a measured baseline call, subtracted (lid has no API
+    key for the token-counting endpoint).
+  - Not built yet: the tuning rounds, the sealed check, the test-sample run
+    and the hybrid (its unsure band is still open with Jody).
+
 ## Tracking (`cull.track`)
 
 MLflow, in a SQLite file at `~/scratch/cull/mlruns/mlflow.db`. MLflow 3 refuses
@@ -195,6 +222,11 @@ It never logs text or document ids.
   paired verdicts on fakes; the what-if row hand-computed.
 - `test_coverage_sim.py`: the simulation is seeded and reports rates.
 - `test_chunking.py`: windows cover each document up to the cap (property).
+- `test_claude_judge.py` (fake CLI only): the argv (system prompt replaced,
+  tools off, model and effort pinned, document on stdin), strict reply
+  parsing, prompt tokens including the cached parts, the pilot never drawing a
+  held-out id (property), stratification, the vault seal and its reuse check,
+  and no document text or reason in anything the pilot returns.
 - `test_crossenc.py` (needs torch; a tiny offline BERT): max-window scoring,
   the schedule counts, seeded training, the one-SE rule, and the leakage
   property: training reads text for seed ids only, and before any scored text.

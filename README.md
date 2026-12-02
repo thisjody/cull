@@ -17,7 +17,9 @@ contenders so far:
 - dense vectors (`BAAI/bge-small-en-v1.5`, cosine similarity);
 - logistic regression on TF-IDF, trained only on each request's seed labels;
 - a cross-encoder (`ms-marco-MiniLM-L-6-v2`) fine-tuned per request in a
-  hand-written PyTorch loop, reading each document in overlapping windows.
+  hand-written PyTorch loop, reading each document in overlapping windows;
+- Claude (Sonnet 5.5) judging documents against a rubric, so far only in a
+  50-document pilot on the seed set.
 
 Contenders are compared by the paired difference of their recall on the same
 bootstrap resamples. PREREGISTRATION.md records the hypotheses, the rules and
@@ -81,6 +83,8 @@ uv run python -m cull dense-chunked  # dense, scored by each document's best win
 uv run python -m cull crossenc-prep --work W     # cross-encoder job inputs (seed rows, scored ids, their text)
 uv run python -m cull crossenc-run --work W      # train + score (needs --extra dense; a GPU is advised)
 uv run python -m cull crossenc-report --work W --usd-per-hour R   # estimates + MLflow (R: the job machine's rate)
+uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents, twice (needs --extra claude,
+                                     # the Claude Code CLI and a login; CULL_CLAUDE_BIN names the binary)
 uv run python -m cull compare        # paired differences, bulk what-if, H1/H4 readings
 uv run python -m cull coverage-sim   # interval coverage on simulated lakes (~30 min on 8 cores)
 

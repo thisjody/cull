@@ -108,6 +108,8 @@ class Judgment:
     output_tokens: int | None = None
     thinking_tokens: int | None = None
     cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    prompt_tokens: int | None = None  # input + cache creation + cache read: the whole prompt the model read
     model: str | None = None
     duration_ms: float | None = None
     wall_s: float | None = None
@@ -136,10 +138,14 @@ def parse_reply(stdout: str) -> Judgment:
         output_tokens=u.get("output_tokens"),
         thinking_tokens=(u.get("output_tokens_details") or {}).get("thinking_tokens"),
         cache_read_tokens=u.get("cache_read_input_tokens"),
+        cache_creation_tokens=u.get("cache_creation_input_tokens"),
         model=",".join(sorted(mu)) or None,
         duration_ms=d.get("duration_ms"),
         api_error_status=d.get("api_error_status"),
     )
+    if j.input_tokens is not None:
+        # The CLI caches the prompt, so input_tokens alone is only the uncached tail.
+        j.prompt_tokens = j.input_tokens + (j.cache_read_tokens or 0) + (j.cache_creation_tokens or 0)
     if d.get("is_error") or d.get("subtype") != "success":
         j.error = f"cli_error:{_kind(str(d.get('result', '')) + ' ' + str(d.get('api_error_status', '')))}"
         return j
@@ -264,7 +270,7 @@ def run_pilot(
     JSON lines; it belongs next to the data, never in logs or the repo.
     """
     base = [judge_one(BASELINE_SYSTEM, BASELINE_DOC, runner) for _ in range(2)]
-    base_in = [b.input_tokens for b in base if b.input_tokens is not None]
+    base_in = [b.prompt_tokens for b in base if b.prompt_tokens is not None]
     overhead = (min(base_in) - BASELINE_TEXT_TOKENS) if base_in else None
 
     jobs = [(r, i) for r in range(1, repeats + 1) for i in sorted(texts)]
@@ -306,7 +312,7 @@ def run_pilot(
         ids = [i for i in texts if i.startswith(t + ":")]
         per_topic[t] = {"docs": len(ids), "relevant": sum(labels[i] for i in ids),
                         "run1_agree": sum(by[(1, i)].error is None and by[(1, i)].responsive == labels[i] for i in ids)}
-    doc_tokens = [j.input_tokens - overhead for j in ok if j.input_tokens is not None and overhead is not None]
+    doc_tokens = [j.prompt_tokens - overhead for j in ok if j.prompt_tokens is not None and overhead is not None]
     conf_ok = [j.confidence for j in ok]
     quoted = sum(1 for j in ok if j.reason and ('"' in j.reason or "“" in j.reason))
     return {
@@ -320,14 +326,16 @@ def run_pilot(
         "wall_s_per_call": _stats([j.wall_s for _, j in results]),
         "cli_duration_ms": _stats([j.duration_ms for _, j in results]),
         "total_wall_s": total_wall,
-        "input_tokens": _stats([j.input_tokens for j in ok]),
+        "input_tokens_uncached": _stats([j.input_tokens for j in ok]),
+        "prompt_tokens": _stats([j.prompt_tokens for j in ok]),
+        "cache_creation_tokens_total": sum(j.cache_creation_tokens or 0 for j in ok),
         "output_tokens": _stats([j.output_tokens for j in ok]),
         "thinking_tokens_total": sum(j.thinking_tokens or 0 for j in ok),
         "cache_read_tokens_total": sum(j.cache_read_tokens or 0 for j in ok),
         "models_reported": sorted({j.model for j in ok if j.model}),
         "baseline_input_tokens": base_in,
         "overhead_tokens": overhead,
-        "token_method": "input_tokens minus a measured overhead baseline call (no API key for count_tokens)",
+        "token_method": "prompt tokens (input + cache creation + cache read) minus a measured overhead baseline call (no API key for count_tokens)",
         "doc_tokens": _stats(doc_tokens),
         "self_agreement": _rate(self_k, len(same)),
         "label_agreement": lab,

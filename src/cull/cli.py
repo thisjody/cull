@@ -764,7 +764,7 @@ def cmd_claude_pilot(args) -> None:
         flat = {
             "calls": summary["calls"], "errors": summary["errors"], "total_wall_s": summary["total_wall_s"],
             "wall_s_per_call_mean": summary["wall_s_per_call"].get("mean", 0), "wall_s_per_call_p95": summary["wall_s_per_call"].get("p95", 0),
-            "input_tokens_mean": summary["input_tokens"].get("mean", 0), "output_tokens_mean": summary["output_tokens"].get("mean", 0),
+            "prompt_tokens_mean": summary["prompt_tokens"].get("mean", 0), "output_tokens_mean": summary["output_tokens"].get("mean", 0),
             "doc_tokens_mean": summary["doc_tokens"].get("mean", 0), "overhead_tokens": summary["overhead_tokens"] or 0,
             "thinking_tokens_total": summary["thinking_tokens_total"], "self_agreement": summary["self_agreement"]["rate"] or 0,
             **{f"label_agreement.{r}": v["rate"] or 0 for r, v in summary["label_agreement"].items()},

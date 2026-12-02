@@ -18,13 +18,14 @@ from cull.contenders.linear import LeakageError  # noqa: E402
 SENTINEL = "ZQXJ-EMAIL-TEXT-SENTINEL"
 
 
-def fake_reply(responsive=True, confidence=80, reason="It concerns the request.", input_tokens=900, output_tokens=40, is_error=False, result=None):
+def fake_reply(responsive=True, confidence=80, reason="It concerns the request.", input_tokens=900, output_tokens=40, is_error=False, result=None,
+               cache_read=0, cache_creation=0):
     body = result if result is not None else json.dumps({"responsive": responsive, "confidence": confidence, "reason": reason})
     return json.dumps({
         "type": "result", "subtype": "success" if not is_error else "error", "is_error": is_error, "api_error_status": None,
         "result": body, "duration_ms": 1500, "duration_api_ms": 1200, "num_turns": 1,
-        "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens, "cache_read_input_tokens": 0,
-                  "cache_creation_input_tokens": 0, "output_tokens_details": {"thinking_tokens": 0}},
+        "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens, "cache_read_input_tokens": cache_read,
+                  "cache_creation_input_tokens": cache_creation, "output_tokens_details": {"thinking_tokens": 0}},
         "modelUsage": {J.MODEL: {"inputTokens": input_tokens, "outputTokens": output_tokens, "thinkingTokens": 0}},
     })
 
@@ -145,7 +146,7 @@ def test_pilot_run_counts_agreement_and_never_writes_text(tmp_path):
         if stdin.strip() == "DOCUMENT:\n.":  # overhead baseline call
             return fake_reply(input_tokens=400, output_tokens=30)
         i = int(stdin.split("memo ")[1].split()[0])
-        return fake_reply(responsive=i % 2 == 0 or i == 5, confidence=70, input_tokens=400 + 100 * i)
+        return fake_reply(responsive=i % 2 == 0 or i == 5, confidence=70, input_tokens=400 + 100 * i, reason="REASONMARK " + SENTINEL)
 
     out = J.run_pilot(texts, labels, repeats=2, workers=2, runner=runner, log=lambda s: None)
     assert out["calls"] == 12 and out["errors"] == 0
@@ -155,7 +156,7 @@ def test_pilot_run_counts_agreement_and_never_writes_text(tmp_path):
     assert out["doc_tokens"]["mean"] > 0
     dumped = json.dumps(out)
     assert SENTINEL not in dumped
-    assert "reason" not in dumped  # reasons never leave the judgments file
+    assert "reason" not in dumped and "REASONMARK" not in dumped  # reasons never leave the judgments file
 
 
 def test_cut_at_cap_keeps_text_up_to_the_last_window():
@@ -193,3 +194,22 @@ def test_seal_vaults_then_reuse_and_refuse_a_different_split(tmp_path):
     changed.loc[changed["docid"] == "3.1.X", "label"] = 1
     with pytest.raises(SystemExit):
         cli._seal_vaults(changed, tmp_path)
+
+
+def test_prompt_tokens_include_the_cached_parts():
+    """The CLI caches the prompt: input_tokens is only the uncached tail (2 on the real pilot)."""
+    j = J.parse_reply(fake_reply(input_tokens=2, cache_read=900, cache_creation=300))
+    assert j.prompt_tokens == 1202
+
+
+def test_pilot_doc_tokens_count_cached_prompt(tmp_path):
+    texts = {"206:d0": "memo 0", "206:d1": "memo 1"}
+    labels = {"206:d0": True, "206:d1": False}
+
+    def runner(argv, stdin, cwd):
+        if stdin.strip() == "DOCUMENT:\n.":
+            return fake_reply(input_tokens=400)  # too small to cache
+        return fake_reply(input_tokens=2, cache_creation=1500, cache_read=0)
+
+    out = J.run_pilot(texts, labels, repeats=1, workers=1, runner=runner, log=lambda s: None)
+    assert out["doc_tokens"]["mean"] == 1502 - (400 - J.BASELINE_TEXT_TOKENS)

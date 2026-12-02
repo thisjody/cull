@@ -536,10 +536,22 @@ def cmd_crossenc_run(args) -> None:
     path, rev, tok = crossenc.load(args.revision)
     if args.revision and rev != args.revision:
         raise RuntimeError("model revision mismatch")
+    from cull.track import git_sha
+
+    sha = git_sha()
+    if sha == "unknown":
+        raise SystemExit("crossenc-run needs the code sha (set CULL_GIT_SHA): it keys the CV cache")
     t_start = time.time()
-    fingerprint = f"{rev}:{os.environ.get('CULL_GIT_SHA', '')}"
+    fingerprint = f"{rev}:{sha}"
     run = {"status": "failed", "device": device, "device_name": torch.cuda.get_device_name(0) if device.startswith("cuda") else "cpu", "torch": torch.__version__, "revision": rev, "tf32": device.startswith("cuda"), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     run["topics"] = args.topics
+
+    def on_sigterm(signum, frame):  # spot preemption: unwind so the record below is written
+        raise SystemExit(128 + signum)
+
+    import signal
+
+    prev_handler = signal.signal(signal.SIGTERM, on_sigterm)
     try:
         for t in [int(x) for x in args.topics.split(",")]:
             fs = out / f"scores_{t}.parquet"
@@ -560,6 +572,7 @@ def cmd_crossenc_run(args) -> None:
     finally:
         # One record per invocation, written even when the job fails, so every
         # attempt's time is counted; separate files let per-topic jobs run at once.
+        signal.signal(signal.SIGTERM, prev_handler)
         run["seconds"] = time.time() - t_start
         run["end"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _write_json(out / f"run_{args.topics.replace(',', '_')}_{int(t_start)}.json", run)

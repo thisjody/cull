@@ -225,6 +225,7 @@ def test_run_record_written_when_the_job_fails(tmp_path, monkeypatch):
     (work / "in").mkdir(parents=True)
     (work / "in" / "seed.csv").write_text("a,206,1,a\nb,206,0,b\n")
     (work / "in" / "scored_ids.json").write_text(json.dumps({"206": ["c"]}))
+    monkeypatch.setenv("CULL_GIT_SHA", "abc")
     monkeypatch.setattr(X, "load", lambda rev=None: ("p", "rev", tiny_tokenizer()))
 
     def boom(*a, **k):
@@ -244,3 +245,44 @@ def test_score_max_pools_known_window_logits(monkeypatch):
     monkeypatch.setattr(X, "window_logits", lambda model, windows, *a, **k: known[: len(windows)])
     docs = [[np.zeros(3)] * 3, [np.zeros(3)], [np.zeros(3)] * 2]
     assert X.score(None, docs, 1, 0, "cpu").tolist() == [5.0, -3.0, 7.0]
+
+
+def test_run_record_written_on_sigterm(tmp_path, monkeypatch):
+    """Spot preemption arrives as SIGTERM: the attempt is still recorded."""
+    import json
+    import os
+    import signal
+
+    from cull import cli, pipeline
+
+    work = tmp_path / "w"
+    (work / "in").mkdir(parents=True)
+    (work / "in" / "seed.csv").write_text("a,206,1,a\nb,206,0,b\n")
+    (work / "in" / "scored_ids.json").write_text(json.dumps({"206": ["c"]}))
+    monkeypatch.setenv("CULL_GIT_SHA", "abc")
+    monkeypatch.setattr(X, "load", lambda rev=None: ("p", "rev", tiny_tokenizer()))
+    monkeypatch.setattr(pipeline, "crossenc_topic", lambda *a, **k: os.kill(os.getpid(), signal.SIGTERM))
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(SystemExit):
+        cli.main(["crossenc-run", "--work", str(work), "--device", "cpu", "--topics", "206"])
+    assert signal.getsignal(signal.SIGTERM) == before  # handler restored
+    recs = [json.loads(f.read_text()) for f in (work / "out").glob("run_*.json")]
+    assert len(recs) == 1 and recs[0]["status"] == "failed"
+
+
+def test_run_refuses_without_a_code_sha(tmp_path, monkeypatch):
+    """The CV cache key needs the code sha; with none known the job will not start."""
+    import json
+
+    from cull import cli, track
+
+    work = tmp_path / "w"
+    (work / "in").mkdir(parents=True)
+    (work / "in" / "seed.csv").write_text("a,206,1,a\nb,206,0,b\n")
+    (work / "in" / "scored_ids.json").write_text(json.dumps({"206": ["c"]}))
+    monkeypatch.delenv("CULL_GIT_SHA", raising=False)
+    monkeypatch.setattr(track, "git_sha", lambda: "unknown")
+    monkeypatch.setattr(X, "load", lambda rev=None: ("p", "rev", tiny_tokenizer()))
+    with pytest.raises(SystemExit, match="CULL_GIT_SHA"):
+        cli.main(["crossenc-run", "--work", str(work), "--device", "cpu", "--topics", "206"])
+    assert not list((work / "out").glob("run_*.json")) if (work / "out").exists() else True

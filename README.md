@@ -80,7 +80,7 @@ uv run python -m cull token-lengths  # share of docs over a 512-token cross-enco
 uv run python -m cull dense-chunked  # dense, scored by each document's best window (needs --extra dense)
 uv run python -m cull crossenc-prep --work W     # cross-encoder job inputs (seed rows, scored ids, their text)
 uv run python -m cull crossenc-run --work W      # train + score (needs --extra dense; a GPU is advised)
-uv run python -m cull crossenc-report --work W   # estimates + MLflow
+uv run python -m cull crossenc-report --work W --usd-per-hour R   # estimates + MLflow (R: the job machine's rate)
 uv run python -m cull compare        # paired differences, bulk what-if, H1/H4 readings
 uv run python -m cull coverage-sim   # interval coverage on simulated lakes (~30 min on 8 cores)
 

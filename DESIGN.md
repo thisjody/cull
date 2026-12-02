@@ -141,8 +141,12 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   - It runs as `cull crossenc-prep` (writes the seed rows, scored ids and those
     documents' text to a work directory), `cull crossenc-run` (a rerun keeps
     finished CV folds, keyed by their inputs, and finished requests; the seed
-    models are retrained) and `cull crossenc-report` (estimates and MLflow). The
-    work directory's text is deleted when the job is done. On a GPU it
+    models are retrained) and `cull crossenc-report` (estimates and MLflow). No
+    code deletes the work directory's text: whoever runs the job deletes
+    `in/texts.parquet` by hand when it is done. `crossenc-run` refuses to start
+    without the code sha (`CULL_GIT_SHA`), which keys the CV cache, and records
+    an attempt ended by SIGTERM (spot preemption); a SIGKILL leaves no record,
+    so the job's billed time is read from Vertex. On a GPU it
     runs as a Vertex AI custom job from `vertex/Dockerfile`: the same lock, with
     torch at the same version from PyTorch's CUDA index, TF32 matmuls on, and
     the model revision baked in. GPU arithmetic is not bit-reproducible.

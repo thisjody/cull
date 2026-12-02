@@ -148,6 +148,21 @@ def score(model, docs: Sequence[Sequence[np.ndarray]], qlen: int, pad: int, devi
 # ---------------------------------------------------------------- the loop
 
 
+def warmup_factor(step: int, warm: int) -> float:
+    """Learning-rate multiplier: rises linearly from 0 over `warm` steps, then 1."""
+    return min(1.0, step / warm)
+
+
+def cv_cache_key(topic: int, ids, labels, request: str, length: int, fingerprint: str) -> str:
+    """Names a CV cache directory by everything a fold's AUC depends on, so a
+    reused work directory never feeds stale folds into the pass-count choice."""
+    import hashlib
+    import json
+
+    blob = json.dumps({"topic": topic, "ids": list(ids), "labels": [int(x) for x in labels], "request": request, "length": length, "fingerprint": fingerprint, "params": PARAMS}, sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
 def train(model, docs: Sequence[Sequence[np.ndarray]], labels: Sequence[int], passes: int, seed: int, qlen: int, pad: int, device: str, chunk: int = 64) -> dict:
     """Fine-tune `model` in place. Returns counts and timings (no text)."""
     import torch
@@ -168,7 +183,7 @@ def train(model, docs: Sequence[Sequence[np.ndarray]], labels: Sequence[int], pa
     total = passes * steps_per_pass
     warm = math.ceil(PARAMS["warmup_frac"] * total)
     opt = torch.optim.AdamW(model.parameters(), lr=PARAMS["lr"], weight_decay=PARAMS["weight_decay"])
-    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda step: min(1.0, (step + 1) / warm))
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda step: warmup_factor(step, warm))
     loss_fn = torch.nn.BCEWithLogitsLoss(pos_weight=torch.tensor([neg / pos], device=device))
 
     t0 = time.time()

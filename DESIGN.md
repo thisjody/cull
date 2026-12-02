@@ -139,8 +139,10 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   - every model is trained before any scored document's text is read;
     `check_ids` refuses non-seed training ids and seed ids in the scored set.
   - It runs as `cull crossenc-prep` (writes the seed rows, scored ids and those
-    documents' text to a work directory), `cull crossenc-run` (resumable; CV
-    folds cached) and `cull crossenc-report` (estimates and MLflow). On a GPU it
+    documents' text to a work directory), `cull crossenc-run` (a rerun keeps
+    finished CV folds, keyed by their inputs, and finished requests; the seed
+    models are retrained) and `cull crossenc-report` (estimates and MLflow). The
+    work directory's text is deleted when the job is done. On a GPU it
     runs as a Vertex AI custom job from `vertex/Dockerfile`: the same lock, with
     torch at the same version from PyTorch's CUDA index, TF32 matmuls on, and
     the model revision baked in. GPU arithmetic is not bit-reproducible.
@@ -156,6 +158,18 @@ the plain directory store. Each run records:
 - recall@20k with its interval per topic, plus R_hat and n;
 - wall time, and cost estimated as wall hours x $0.38, the on-demand
   n1-standard-8 rate.
+
+Runs added for Amendment 1 and the cross-encoder:
+- `compare-paired` hashes every score file it reads (`sha256.scores.<name>`),
+  logs each contender's recall, the paired differences with intervals, the
+  what-if rows and the number of cross-encoder seeds scored. H1 is read only
+  when all 5 seeds are scored.
+- `coverage-sim` logs the coverage rate per request, bulk rate and interval.
+- `dense-chunked` logs window counts and the share of documents over the cap.
+- `crossenc` hashes the job's inputs and its outputs (scores and info per
+  request), logs the CV table and choice, each run's recall, every job
+  attempt's settings and its total wall time and cost (failed attempts
+  included; the machine's rate is passed in).
 
 It never logs text or document ids.
 
@@ -181,7 +195,8 @@ It never logs text or document ids.
   the schedule counts, seeded training, the one-SE rule, and the leakage
   property: training reads text for seed ids only, and before any scored text.
 
-CI (`.github/workflows/ci.yml`) runs everything except the `data` tests.
+CI (`.github/workflows/ci.yml`) runs everything except the `data` tests, with
+CPU torch installed so the cross-encoder's leakage tests run.
 
 ## Known limits
 

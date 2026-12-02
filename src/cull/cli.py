@@ -354,7 +354,9 @@ def cmd_compare(args) -> None:
     if seeds_run:
         runs["crossenc-mean"] = {t: np.stack([sc[n][t] for n in seeds_run]) for t in D.TOPICS}
     out: dict = {"k": K, "contenders": sorted(runs), "single": {}, "seed_spread": {}, "paired": {}, "what_if": {}, "verdicts": {}}
-    with scoring_run("compare-paired", {"contender": "compare", "k": K, "rule": "paired difference, Amendment 1", "contenders": ",".join(sorted(runs))}, _inputs("qrels", "seed")) as log:
+    score_inputs = {f"scores.{n}": p["scores"] / f"{n}.parquet" for n in sc}
+    params = {"contender": "compare", "k": K, "rule": "paired difference, Amendment 1", "contenders": ",".join(sorted(runs)), "crossenc_seeds_scored": len(seeds_run)}
+    with scoring_run("compare-paired", params, {**_inputs("qrels", "seed"), **score_inputs}) as log:
         for n in sc:
             ests = _estimates(samples, sc[n])
             out["single"][n] = {e.topic: e.as_dict() for e in ests}
@@ -390,8 +392,11 @@ def cmd_compare(args) -> None:
             return [t for t in D.TOPICS if out["paired"].get(key, {}).get("topics", {}).get(t, {}).get("verdict") == "A"]
 
         if "crossenc-mean - linear" in out["paired"]:
-            w = beats("crossenc-mean - linear")
-            out["verdicts"]["H1"] = {"pytorch_beats_linear_on": w, "holds": len(w) <= 1}
+            if len(seeds_run) == len(CROSSENC_SEEDS):
+                w = beats("crossenc-mean - linear")
+                out["verdicts"]["H1"] = {"pytorch_beats_linear_on": w, "holds": len(w) <= 1, "seeds": len(seeds_run)}
+            else:  # H1 is pre-registered on the mean of all 5 seeds
+                out["verdicts"]["H1_not_read"] = {"seeds_scored": len(seeds_run), "seeds_required": len(CROSSENC_SEEDS)}
         for key, label in (("dense - bm25", "H4_truncated_preregistered"), ("dense-chunked - bm25", "H4_chunked_posthoc")):
             if key in out["paired"]:
                 w = beats(key)
@@ -532,24 +537,32 @@ def cmd_crossenc_run(args) -> None:
     if args.revision and rev != args.revision:
         raise RuntimeError("model revision mismatch")
     t_start = time.time()
-    run = {"device": device, "device_name": torch.cuda.get_device_name(0) if device.startswith("cuda") else "cpu", "torch": torch.__version__, "revision": rev, "tf32": device.startswith("cuda"), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    for t in [int(x) for x in args.topics.split(",")]:
-        fs = out / f"scores_{t}.parquet"
-        if fs.exists():
-            print(f"topic {t}: done already", flush=True)
-            continue
-        res, info = crossenc_topic(
-            seed, t, scored[t], lambda ids: text_getter(work / "in" / "texts.parquet", ids), REQUESTS[t], tok,
-            lambda: crossenc.new_model(path, device), device=device, cache_dir=work / "cache", log=lambda s: print(s, flush=True),
-        )
-        _write_json(out / f"info_{t}.json", info)
-        pd.DataFrame({"docid": scored[t], **res}).to_parquet(fs, index=False)
-        print(f"topic {t}: scored {len(scored[t])}", flush=True)
-    run["seconds"] = time.time() - t_start
-    run["end"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    # One record per invocation, so jobs for different topics can run at once.
+    fingerprint = f"{rev}:{os.environ.get('CULL_GIT_SHA', '')}"
+    run = {"status": "failed", "device": device, "device_name": torch.cuda.get_device_name(0) if device.startswith("cuda") else "cpu", "torch": torch.__version__, "revision": rev, "tf32": device.startswith("cuda"), "start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     run["topics"] = args.topics
-    _write_json(out / f"run_{args.topics.replace(',', '_')}_{int(t_start)}.json", run)
+    try:
+        for t in [int(x) for x in args.topics.split(",")]:
+            fs = out / f"scores_{t}.parquet"
+            if fs.exists():
+                print(f"topic {t}: done already", flush=True)
+                continue
+            res, info = crossenc_topic(
+                seed, t, scored[t], lambda ids: text_getter(work / "in" / "texts.parquet", ids), REQUESTS[t], tok,
+                lambda: crossenc.new_model(path, device), device=device, cache_dir=work / "cache", log=lambda s: print(s, flush=True),
+                fingerprint=fingerprint,
+            )
+            _write_json(out / f"info_{t}.json", info)
+            tmp = out / f"scores_{t}.parquet.tmp"
+            pd.DataFrame({"docid": scored[t], **res}).to_parquet(tmp, index=False)
+            tmp.replace(fs)  # atomic: a partial file is never taken as done
+            print(f"topic {t}: scored {len(scored[t])}", flush=True)
+        run["status"] = "ok"
+    finally:
+        # One record per invocation, written even when the job fails, so every
+        # attempt's time is counted; separate files let per-topic jobs run at once.
+        run["seconds"] = time.time() - t_start
+        run["end"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _write_json(out / f"run_{args.topics.replace(',', '_')}_{int(t_start)}.json", run)
 
 
 def cmd_crossenc_report(args) -> None:
@@ -567,8 +580,17 @@ def cmd_crossenc_report(args) -> None:
     if not runs:
         raise FileNotFoundError("no finished job records in out/")
     train_wall = sum(r["seconds"] for r in runs)
-    inputs = {**_inputs("qrels", "seed", "corpus"), "job_texts": work / "in" / "texts.parquet", "job_seed": work / "in" / "seed.csv"}
-    params = {"contender": "crossenc", "k": K, **crossenc.PARAMS, **{f"chunk_{k}": v for k, v in chunking.PARAMS.items()}, "revision": runs[-1]["revision"], "device": runs[-1]["device_name"], "torch": runs[-1]["torch"], "tf32": runs[-1]["tf32"], "job_usd_per_hour": args.usd_per_hour}
+    inputs = {**_inputs("qrels", "seed", "corpus"), "job_seed": work / "in" / "seed.csv", "job_scored_ids": work / "in" / "scored_ids.json"}
+    if (work / "in" / "texts.parquet").exists():
+        inputs["job_texts"] = work / "in" / "texts.parquet"
+    for t in D.TOPICS:
+        inputs[f"job_scores_{t}"] = work / "out" / f"scores_{t}.parquet"
+        inputs[f"job_info_{t}"] = work / "out" / f"info_{t}.json"
+
+    def every(key):  # each setting across all job records, so mixed jobs show
+        return ",".join(sorted({str(r[key]) for r in runs}))
+
+    params = {"contender": "crossenc", "k": K, **crossenc.PARAMS, **{f"chunk_{k}": v for k, v in chunking.PARAMS.items()}, "revision": every("revision"), "device": every("device_name"), "torch": every("torch"), "tf32": every("tf32"), "job_attempts": len(runs), "job_failed_attempts": sum(r.get("status") != "ok" for r in runs), "job_usd_per_hour": args.usd_per_hour}
     infos, by_run = {}, {}
     with scoring_run("crossenc", params, inputs) as log:
         for t in D.TOPICS:
@@ -689,6 +711,6 @@ def main(argv: list[str] | None = None) -> None:
             sp.add_argument("--revision", default=None)
             sp.add_argument("--topics", default=",".join(str(t) for t in D.TOPICS))
         if name == "crossenc-report":
-            sp.add_argument("--usd-per-hour", type=float, default=0.38)
+            sp.add_argument("--usd-per-hour", type=float, required=True, help="the job machine's rate (all attempts are counted)")
     args = ap.parse_args(argv)
     args.fn(args)

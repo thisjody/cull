@@ -56,6 +56,7 @@ def crossenc_topic(
     train_seeds=None,
     cache_dir=None,
     log: Callable[[str], None] = print,
+    fingerprint: str = "",
 ) -> tuple[dict[str, np.ndarray], dict]:
     """Contender 3 for one request: CV for the pass count, then the training seeds
     and the first-window variant, all on seed documents only; then score.
@@ -63,7 +64,9 @@ def crossenc_topic(
     Every model is trained before any scored document's text is requested.
     Returns ({run name: scores in `scored_ids` order}, info). Run names are
     "seed<N>" and "first_window". `cache_dir` keeps finished CV folds so an
-    interrupted job resumes.
+    interrupted job resumes; the cache is keyed by the topic, the training
+    ids and labels, the request, the window length, the training settings and
+    `fingerprint` (the model revision and code sha).
     """
     import json
     from pathlib import Path
@@ -100,9 +103,10 @@ def crossenc_topic(
     }
 
     # 1. pass count by repeated stratified 5-fold CV, seed set only
-    cache = Path(cache_dir) if cache_dir else None
+    cache = Path(cache_dir) / X.cv_cache_key(topic, ids, labels, request, length, fingerprint) if cache_dir else None
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
+        info["cv_cache_key"] = cache.name
     table = []
     splits = X.cv_splits(labels)
     t0 = time.time()
@@ -118,7 +122,9 @@ def crossenc_topic(
             row = {"split": si, "repeat": si // X.CV_SPLITS, "fold": si % X.CV_SPLITS, "passes": p, "auc": float(roc_auc_score(labels[te], s)), "train_seconds": tinfo["seconds"]}
             table.append(row)
             if f is not None:
-                f.write_text(json.dumps(row))
+                tmp = f.with_suffix(".tmp")
+                tmp.write_text(json.dumps(row))
+                tmp.replace(f)  # atomic: a killed job never leaves half a row
             log(f"cv topic {topic} split {si} passes {p}: auc {row['auc']:.4f} ({tinfo['seconds']:.0f}s)")
     choice = X.choose_passes(table)
     passes = choice["chosen"]
@@ -135,7 +141,7 @@ def crossenc_topic(
         models[f"seed{sd}"] = m
         log(f"topic {topic} seed {sd}: trained ({train_info[f'seed{sd}']['seconds']:.0f}s)")
     m = model_factory()
-    train_info["first_window"] = X.train(m, enc.subset(all_idx, first_only=True), labels, passes, X.TRAIN_SEEDS[0], enc.qlen, pad, device)
+    train_info["first_window"] = X.train(m, enc.subset(all_idx, first_only=True), labels, passes, train_seeds[0], enc.qlen, pad, device)
     models["first_window"] = m
     info["train"] = train_info
 

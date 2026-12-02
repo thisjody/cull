@@ -1,4 +1,6 @@
-"""Read ids and texts from corpus.parquet. Text never leaves the process."""
+"""Read ids and texts from corpus.parquet. Text never reaches logs, MLflow or
+results; the one command that writes text out is `cull crossenc-prep`, which
+copies the needed documents into the cross-encoder job's work directory."""
 
 from __future__ import annotations
 

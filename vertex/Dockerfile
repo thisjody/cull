@@ -1,7 +1,10 @@
 # Contender 3 (the cross-encoder) as a Vertex AI custom training job on one GPU.
 # Same code and the same pinned uv lock as lid; the one difference is torch's
 # build: the same version, from PyTorch's CUDA index instead of its CPU index
-# (CUDA 12.x builds first, for older GPU drivers).
+# (CUDA 12.x builds first, for older GPU drivers; for torch 2.15.0 only the
+# CUDA 13 index has it, so the image carries CUDA 13.2 and needs a driver for it).
+# The CUDA build's own nvidia-* and triton wheels come with it and are not in
+# uv.lock; the build log records their versions.
 # The model revision is baked in, so the job needs no network at run time.
 #
 #   docker build -f vertex/Dockerfile --build-arg MODEL_REVISION=<sha> .

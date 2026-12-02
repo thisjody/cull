@@ -90,6 +90,26 @@ def test_train_schedule_counts_and_seeded():
     assert ia["pos_weight"] == pytest.approx(30 / 7)
     for pa, pb in zip(a.parameters(), b.parameters(), strict=True):
         assert torch.equal(pa, pb)
+    # training moved the weights, and another seed lands elsewhere
+    start, c = tiny_model(), tiny_model()
+    assert any(not torch.equal(pa, p0) for pa, p0 in zip(a.parameters(), start.parameters(), strict=True))
+    X.train(c, enc.docs, labels, 2, 6, enc.qlen, enc.pad, "cpu")
+    assert any(not torch.equal(pa, pc) for pa, pc in zip(a.parameters(), c.parameters(), strict=True))
+
+
+def test_warmup_rises_from_zero():
+    assert X.warmup_factor(0, 4) == 0.0
+    assert X.warmup_factor(2, 4) == 0.5
+    assert X.warmup_factor(4, 4) == 1.0
+    assert X.warmup_factor(40, 4) == 1.0
+
+
+def test_cv_cache_key_changes_with_inputs():
+    base = dict(topic=206, ids=["a", "b"], labels=[0, 1], request="r", length=387, fingerprint="rev1")
+    k = X.cv_cache_key(**base)
+    assert k == X.cv_cache_key(**base)
+    for change in ({"labels": [1, 0]}, {"ids": ["a", "c"]}, {"request": "s"}, {"length": 386}, {"fingerprint": "rev2"}, {"topic": 201}):
+        assert X.cv_cache_key(**{**base, **change}) != k
 
 
 def test_choose_passes_one_se_rule():
@@ -140,8 +160,22 @@ def test_crossenc_trains_on_seed_ids_only_and_before_scoring(w):
         return get_text
 
     tok = tiny_tokenizer()
-    out, info = crossenc_topic(seed, TOPIC, list(sample.docids), make_getter, REQUEST, tok, tiny_model, passes_grid=(1,), train_seeds=(0,), log=lambda s: None)
+    trained_at: list[int] = []  # number of text requests made when each model was trained
+    real_train = X.train
+
+    def spy_train(*a, **k):
+        trained_at.append(len(calls))
+        return real_train(*a, **k)
+
+    X.train = spy_train
+    try:
+        out, info = crossenc_topic(seed, TOPIC, list(sample.docids), make_getter, REQUEST, tok, tiny_model, passes_grid=(1,), train_seeds=(0,), log=lambda s: None)
+    finally:
+        X.train = real_train
     train_ids = set(ts.docids)
+    # every model (25 CV folds, 1 seed, the first-window variant) trained before the scored text was requested
+    assert len(trained_at) == X.CV_SPLITS * X.CV_REPEATS + 2
+    assert max(trained_at) < len(calls)
     *before, last = calls
     assert before, "training text was read"
     assert {d for c in before for d in c} <= train_ids <= excl
@@ -156,3 +190,49 @@ def test_crossenc_topic_refuses_seed_doc_in_scored_set():
     seed = pd.DataFrame({"docid_2009": ["a", "b"], "topic": TOPIC, "label": [0, 1], "docid": ["a", "b"]})
     with pytest.raises(LeakageError):
         crossenc_topic(seed, TOPIC, ["a", "z"], lambda ids: None, REQUEST, tiny_tokenizer(), tiny_model)
+
+
+def test_first_window_variant_uses_the_first_training_seed(monkeypatch):
+    seen = []
+    real_train = X.train
+
+    def spy(model, docs, labels, passes, seed, *a, **k):
+        seen.append(seed)
+        return real_train(model, docs, labels, passes, seed, *a, **k)
+
+    monkeypatch.setattr(X, "train", spy)
+    rng = np.random.default_rng(0)
+    ids = [f"d{i}" for i in range(12)]
+    seed = pd.DataFrame({"docid_2009": ids, "topic": TOPIC, "label": [1] * 6 + [0] * 6, "docid": ids})
+    texts = {d: _text(rng, 30) for d in [*ids, "z1"]}
+
+    def make_getter(req):
+        g = lambda r: [texts[x] for x in r]  # noqa: E731
+        g.known = frozenset(req)
+        return g
+
+    crossenc_topic(seed, TOPIC, ["z1"], make_getter, REQUEST, tiny_tokenizer(), tiny_model, passes_grid=(1,), train_seeds=(3,), log=lambda s: None)
+    assert seen[-2:] == [3, 3]  # the seed model, then the first-window variant
+
+
+def test_run_record_written_when_the_job_fails(tmp_path, monkeypatch):
+    import json
+
+    from cull import cli
+    from cull import pipeline
+
+    work = tmp_path / "w"
+    (work / "in").mkdir(parents=True)
+    (work / "in" / "seed.csv").write_text("a,206,1,a\nb,206,0,b\n")
+    (work / "in" / "scored_ids.json").write_text(json.dumps({"206": ["c"]}))
+    monkeypatch.setattr(X, "load", lambda rev=None: ("p", "rev", tiny_tokenizer()))
+
+    def boom(*a, **k):
+        raise RuntimeError("preempted")
+
+    monkeypatch.setattr(pipeline, "crossenc_topic", boom)
+    with pytest.raises(RuntimeError):
+        cli.main(["crossenc-run", "--work", str(work), "--device", "cpu", "--topics", "206"])
+    recs = [json.loads(f.read_text()) for f in (work / "out").glob("run_*.json")]
+    assert len(recs) == 1
+    assert recs[0]["status"] == "failed" and recs[0]["seconds"] >= 0

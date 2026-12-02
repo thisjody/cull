@@ -160,9 +160,12 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   definition of Prepay Transactions (paragraph 10). Model `claude-sonnet-5-5`,
   effort `low`; the thinking tokens each call used are recorded. The document
   goes on stdin, cut where the cross-encoder stops reading (16 windows). The
-  reply must be JSON {responsive, confidence 0-100, reason}; anything else is
-  an error, not a guess. Reasons stay in the private judgments file beside the
-  data, never in logs, MLflow or the repo.
+  reply must hold a JSON object with a boolean `responsive` and a `confidence`
+  from 0 to 100; prose or a code fence around it is tolerated, a missing reason
+  is recorded as none, and anything else is an error, not a guess. Reasons stay
+  in the private judgments file beside the data, never in logs, MLflow or the
+  repo. The pilot's MLflow run does log the pilot's document ids (no text), as
+  the pilot brief asked.
   - **Sealed split (judge-kit, pinned commit).** Per request, the 0/1 seed
     documents split 60/40 into tune and held-out (seed 1, stratified by label);
     the held-out ids are sealed by hash before any prompt runs. A rerun checks
@@ -174,7 +177,11 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     API-equivalent cost (Sonnet 5.5, list and batch). Tokens: the CLI caches
     the prompt, so a call's prompt is input + cache creation + cache read; the
     CLI's own overhead is a measured baseline call, subtracted (lid has no API
-    key for the token-counting endpoint).
+    key for the token-counting endpoint). What remains (`doc_tokens`) is the
+    rubric, request, definition and document together. The full-lake cost
+    multiplies the pilot's mean by 685,592: the pilot documents are seed
+    documents, which run longer than the collection's, so it is a ceiling, not
+    a lake-weighted figure.
   - Not built yet: the tuning rounds, the sealed check, the test-sample run
     and the hybrid (its unsure band is still open with Jody).
 
@@ -202,7 +209,8 @@ Runs added for Amendment 1 and the cross-encoder:
   attempt's settings and its total wall time and cost (failed attempts
   included; the machine's rate is passed in).
 
-It never logs text or document ids.
+It never logs text. Scoring runs log no document ids; the Claude pilot logs
+its pilot ids.
 
 ## Tests
 
@@ -217,7 +225,8 @@ It never logs text or document ids.
   written before any run. Rule (b) failed as written on 201 and 202 and is
   kept as written; `test_b2` was added after that failure and is labelled
   post-hoc.
-- `test_track.py`: what an MLflow run records.
+- `test_track.py`: what an MLflow run records (most runs log no document ids;
+  the Claude pilot logs its 50 ids, never text).
 - `test_paired.py`: copy-count recall equals the sorted expansion (property);
   paired verdicts on fakes; the what-if row hand-computed.
 - `test_coverage_sim.py`: the simulation is seeded and reports rates.

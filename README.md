@@ -83,8 +83,9 @@ uv run python -m cull dense-chunked  # dense, scored by each document's best win
 uv run python -m cull crossenc-prep --work W     # cross-encoder job inputs (seed rows, scored ids, their text)
 uv run python -m cull crossenc-run --work W      # train + score (needs --extra dense; a GPU is advised)
 uv run python -m cull crossenc-report --work W --usd-per-hour R   # estimates + MLflow (R: the job machine's rate)
-uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents, twice (needs --extra claude,
-                                     # the Claude Code CLI and a login; CULL_CLAUDE_BIN names the binary)
+uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents, twice (needs --extra claude
+                                     # --extra dense --extra track, the Claude Code CLI and a login;
+                                     # CULL_CLAUDE_BIN names the binary)
 uv run python -m cull compare        # paired differences, bulk what-if, H1/H4 readings
 uv run python -m cull coverage-sim   # interval coverage on simulated lakes (~30 min on 8 cores)
 

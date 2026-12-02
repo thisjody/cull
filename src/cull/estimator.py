@@ -188,3 +188,150 @@ def perfect_scores(sample: Sample) -> np.ndarray:
 def random_scores(sample: Sample, seed: int = 0) -> np.ndarray:
     """Fake contender: uniform random scores."""
     return np.random.default_rng(seed).random(len(sample))
+
+
+# ---------------------------------------------------------------- Amendment 1
+#
+# PREREGISTRATION.md, Amendment 1 (2026-12-02): A beats B when the 95% interval
+# of the paired difference recall_A - recall_B, bootstrapped on the same
+# resamples, excludes 0; plus a bulk "what if" row.
+#
+# A resample is drawn once, as the number of copies of each scored document
+# (stratified: each stratum's documents resampled with replacement, same count),
+# and then ranked by each contender. In a contender's ranked order a document
+# with c copies occupies c adjacent positions, exactly as in bootstrap_recall's
+# sorted expansion, so recall is computed from the copy counts directly.
+
+BULK_STRATUM = 1_000_000
+
+
+def resample_counts(stratum: np.ndarray, reps: int, rng: np.random.Generator) -> np.ndarray:
+    """(reps, n) copy counts: within each stratum, n_s draws with replacement."""
+    stratum = np.asarray(stratum)
+    out = np.zeros((reps, len(stratum)), dtype=np.float64)
+    for s in np.unique(stratum):
+        pos = np.flatnonzero(stratum == s)
+        m = len(pos)
+        draws = rng.integers(0, m, size=(reps, m)) + (np.arange(reps)[:, None] * m)
+        out[:, pos] = np.bincount(draws.ravel(), minlength=reps * m).reshape(reps, m)
+    return out
+
+
+def _recall_counts(w_sorted: np.ndarray, rel_sorted: np.ndarray, counts: np.ndarray, k: float) -> np.ndarray:
+    """recall@k per resample row; documents in ranked order, counts[r, i] copies of doc i.
+
+    Copy j (1-based) of document i sits at estimated rank prev_i + j * w_i, where
+    prev_i is the weight of every copy ranked before it, so the copies inside the
+    budget number clip(floor((k - prev_i) / w_i), 0, c_i).
+    """
+    wc = counts * w_sorted
+    end = np.cumsum(wc, axis=1)
+    prev = end - wc
+    inside = np.clip(np.floor((k - prev) / w_sorted), 0, counts)
+    found = (inside * (w_sorted * rel_sorted)).sum(axis=1)
+    r_hat = (wc * rel_sorted).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(r_hat > 0, found / np.where(r_hat > 0, r_hat, 1.0), np.nan)
+
+
+def replicate_recalls(sample: Sample, scores: np.ndarray, counts: np.ndarray, k: float = K_DEFAULT) -> np.ndarray:
+    """recall@k of one contender on each resample in `counts` (columns in sample order)."""
+    scores = np.asarray(scores)
+    if len(scores) != len(sample):
+        raise ValueError("one score per document in the sample")
+    o = rank_order(scores, sample.docids)
+    return _recall_counts(sample.weight[o], sample.rel[o], counts[:, o], k)
+
+
+@dataclass(frozen=True)
+class Paired:
+    topic: int
+    k: float
+    diff: float  # point estimate of recall_A - recall_B
+    lo: float
+    hi: float
+    verdict: str  # "A" (A beats B), "B" (B beats A) or "tie"
+    reps: int
+    reps_used: int  # replicates with at least one relevant document
+    seed: int
+
+    def as_dict(self) -> dict:
+        return dict(self.__dict__)
+
+
+def _as_runs(scores, n: int) -> np.ndarray:
+    a = np.asarray(scores, dtype=np.float64)
+    if a.ndim == 1:
+        a = a[None, :]
+    if a.ndim != 2 or a.shape[1] != n:
+        raise ValueError("one score per document in the sample")
+    return a
+
+
+def paired_difference(
+    sample: Sample,
+    scores_a,
+    scores_b,
+    k: float = K_DEFAULT,
+    reps: int = REPS_DEFAULT,
+    seed: int = SEED_DEFAULT,
+    level: float = LEVEL_DEFAULT,
+) -> Paired:
+    """Paired-bootstrap interval of recall_A@k - recall_B@k on the same resamples.
+
+    `scores_a` (or `scores_b`) may be a 2-D array of several runs (e.g. training
+    seeds); that side's recall is then the mean over runs, per resample.
+    """
+    a = _as_runs(scores_a, len(sample))
+    b = _as_runs(scores_b, len(sample))
+    point = float(np.mean([recall_at_k(sample, r, k) for r in a]) - np.mean([recall_at_k(sample, r, k) for r in b]))
+    counts = resample_counts(sample.stratum, reps, np.random.default_rng(seed))
+    ra = np.mean([replicate_recalls(sample, r, counts, k) for r in a], axis=0)
+    rb = np.mean([replicate_recalls(sample, r, counts, k) for r in b], axis=0)
+    d = ra - rb
+    d = d[~np.isnan(d)]
+    q = (1 - level) / 2
+    lo, hi = (np.quantile(d, [q, 1 - q]) if len(d) else (float("nan"), float("nan")))
+    verdict = "A" if lo > 0 else "B" if hi < 0 else "tie"
+    return Paired(sample.topic, k, point, float(lo), float(hi), verdict, reps, int(len(d)), seed)
+
+
+def bulk_what_if(sample: Sample, scores: np.ndarray, k: float = K_DEFAULT, level: float = LEVEL_DEFAULT, bulk: int = BULK_STRATUM) -> dict:
+    """Recall@k if the bulk stratum held its one-sided upper bound of relevant documents.
+
+    The bound is the exact one-sided Clopper-Pearson bound on the bulk's relevant
+    share (the rule of three, about 3/n, when none were judged relevant), times the
+    bulk's estimated population. Those documents replace the bulk's sample
+    estimate and are spread in proportion to weight, so the contender finds the
+    share of the bulk's weight it ranks at estimated rank <= k.
+    """
+    from scipy.stats import beta
+
+    scores = np.asarray(scores)
+    if len(scores) != len(sample):
+        raise ValueError("one score per document in the sample")
+    o = rank_order(scores, sample.docids)
+    w, rel, strat = sample.weight[o], sample.rel[o], sample.stratum[o]
+    inside = np.cumsum(w) <= k
+    is_bulk = strat == bulk
+    n_b = int(is_bulk.sum())
+    r_b = int(rel[is_bulk].sum())
+    big_n = float(w[is_bulk].sum())
+    p_u = float(beta.ppf(level, r_b + 1, n_b - r_b)) if n_b > r_b else 1.0
+    u = p_u * big_n
+    share = float(w[is_bulk & inside].sum() / big_n) if big_n > 0 else 0.0
+    found_out = float(np.sum((w * rel)[inside & ~is_bulk]))
+    r_out = float(np.sum((w * rel)[~is_bulk]))
+    denom = r_out + u
+    return {
+        "topic": sample.topic,
+        "k": k,
+        "n_bulk": n_b,
+        "r_bulk": r_b,
+        "N_bulk": big_n,
+        "p_upper": p_u,
+        "U": u,
+        "bulk_share_in_top_k": share,
+        "recall": (found_out + u * share) / denom if denom > 0 else float("nan"),
+        "recall_as_estimated": recall_at_k(sample, scores, k),
+    }

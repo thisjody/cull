@@ -547,9 +547,9 @@ def cmd_crossenc_run(args) -> None:
         print(f"topic {t}: scored {len(scored[t])}", flush=True)
     run["seconds"] = time.time() - t_start
     run["end"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    prev = out / "run.json"
-    runs = json.loads(prev.read_text()) if prev.exists() else []
-    _write_json(prev, [*runs, run])
+    # One record per invocation, so jobs for different topics can run at once.
+    run["topics"] = args.topics
+    _write_json(out / f"run_{args.topics.replace(',', '_')}_{int(t_start)}.json", run)
 
 
 def cmd_crossenc_report(args) -> None:
@@ -563,7 +563,9 @@ def cmd_crossenc_report(args) -> None:
     qrels = D.read_qrels(p["qrels"])
     seed = D.read_seed(p["seed"])
     samples = _samples(qrels, seed)
-    runs = json.loads((work / "out" / "run.json").read_text())
+    runs = [json.loads(f.read_text()) for f in sorted((work / "out").glob("run_*.json"))]
+    if not runs:
+        raise FileNotFoundError("no finished job records in out/")
     train_wall = sum(r["seconds"] for r in runs)
     inputs = {**_inputs("qrels", "seed", "corpus"), "job_texts": work / "in" / "texts.parquet", "job_seed": work / "in" / "seed.csv"}
     params = {"contender": "crossenc", "k": K, **crossenc.PARAMS, **{f"chunk_{k}": v for k, v in chunking.PARAMS.items()}, "revision": runs[-1]["revision"], "device": runs[-1]["device_name"], "torch": runs[-1]["torch"], "tf32": runs[-1]["tf32"], "job_usd_per_hour": args.usd_per_hour}

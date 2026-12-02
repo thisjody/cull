@@ -1,8 +1,9 @@
 # Design: what exists now
 
-Status 2026-12-01: plan steps 0, 0b and 3 to 6 are done (repo, tracking, data,
-scorer, BM25, dense, linear). Not yet built: the PyTorch fine-tune, Claude via
-judge-kit, the hybrid and the write-up.
+Status 2026-12-02: plan steps 0, 0b and 3 to 7 are built (repo, tracking, data,
+scorer, BM25, dense, linear, the PyTorch fine-tune), plus Amendment 1 and the
+chunked windows (PREREGISTRATION.md). Not yet built: Claude via judge-kit, the
+hybrid and the write-up.
 
 ## The question
 
@@ -71,6 +72,25 @@ Each contender scores only a topic's **scored set**: its judged documents (about
 The interval covers the sampling of the judged documents. It does not cover
 assessor error, or the randomness in a contender's own training.
 
+### Comparing two contenders (Amendment 1, PREREGISTRATION.md)
+
+- **Paired difference** (`paired_difference`). One stratified resample is drawn
+  as a count of copies per scored document, then ranked by each contender; the
+  difference recall_A - recall_B per replicate gives a percentile interval
+  (2,000 replicates, seed 0). A beats B when the interval's lower end is above 0.
+  A side may be several runs (training seeds); its recall is then their mean per
+  replicate. Copy counts give the same recall as the sorted expansion the
+  single-contender bootstrap uses (a property test checks this).
+- **Bulk what-if** (`bulk_what_if`). Recall if stratum 1,000,000 held its exact
+  one-sided 95% Clopper-Pearson bound of relevant documents (the rule of three
+  at zero), spread over the bulk in proportion to weight.
+- **Coverage simulation** (`cull.coverage_sim`). Simulated lakes with the real
+  stratum sizes and judged counts and known truth, two ranking shapes
+  (2010-shaped and unpooled), three bulk rates; it reports how often the
+  single-contender and paired intervals contain the truth.
+- `cull compare` writes `results/compare.json`: single estimates, the paired
+  differences, the what-if rows and the pre-registered H1 and H4 readings.
+
 ### NIST's estimator, for comparison (`cull.nist`)
 
 `dolegal10eval` needs the full ranking. For each stratum, it multiplies the
@@ -93,10 +113,37 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   - Score: cosine similarity.
   - Only the scored sets are embedded (7,378 distinct documents).
   - The model revision is logged.
+- **Dense, chunked (post-hoc; a change made after seeing the first H4 result).**
+  The same model over each document's windows (below), taken as character
+  spans and embedded without the request; a document scores its best window.
 - **Linear.** TF-IDF (fitted on the training documents only, sublinear tf,
   English stop words), then logistic regression (C=1, `class_weight=balanced`,
   liblinear; each document truncated to 100k characters). It trains on the
   topic's 0/1 seed documents only; `fit` refuses any other id.
+
+- **Cross-encoder** (`cull.contenders.crossenc`, `pipeline.crossenc_topic`).
+  `cross-encoder/ms-marco-MiniLM-L-6-v2`, one model per request, fine-tuned on
+  the request's 0/1 seed documents in a hand-written PyTorch loop:
+  - windows from `cull.chunking`: 512 tokens including the request and special
+    tokens, 25% overlap, at most 16 per document, documents cut to 100k
+    characters;
+  - max-pooling over windows: every window is scored without gradient (eval
+    mode) to find the best one, which is run again in train mode for the loss
+    (BCE with logits, pos_weight = negatives/positives per document);
+  - AdamW lr 2e-5, weight decay 0.01, batch 16 documents, linear warmup over
+    the first 10% of steps, then constant;
+  - pass count 1-4 by repeated stratified 5-fold CV (5 repeats, random_state 0;
+    CV models use training seed 0), AUC, fewest passes within one standard
+    error of the best; then training seeds 0-4 on the full seed set, and a
+    first-window-only variant (seed 0, same pass count);
+  - every model is trained before any scored document's text is read;
+    `check_ids` refuses non-seed training ids and seed ids in the scored set.
+  - It runs as `cull crossenc-prep` (writes the seed rows, scored ids and those
+    documents' text to a work directory), `cull crossenc-run` (resumable; CV
+    folds cached) and `cull crossenc-report` (estimates and MLflow). On a GPU it
+    runs as a Vertex AI custom job from `vertex/Dockerfile`: the same lock, with
+    torch at the same version from PyTorch's CUDA index, TF32 matmuls on, and
+    the model revision baked in. GPU arithmetic is not bit-reproducible.
 
 ## Tracking (`cull.track`)
 
@@ -126,13 +173,21 @@ It never logs text or document ids.
   kept as written; `test_b2` was added after that failure and is labelled
   post-hoc.
 - `test_track.py`: what an MLflow run records.
+- `test_paired.py`: copy-count recall equals the sorted expansion (property);
+  paired verdicts on fakes; the what-if row hand-computed.
+- `test_coverage_sim.py`: the simulation is seeded and reports rates.
+- `test_chunking.py`: windows cover each document up to the cap (property).
+- `test_crossenc.py` (needs torch; a tiny offline BERT): max-window scoring,
+  the schedule counts, seeded training, the one-SE rule, and the leakage
+  property: training reads text for seed ids only, and before any scored text.
 
 CI (`.github/workflows/ci.yml`) runs everything except the `data` tests.
 
 ## Known limits
 
 - One BM25 configuration and one query formulation per request, both untuned.
-- The dense model reads only each document's first 512 tokens.
+- The truncated dense row reads only each document's first 512 tokens; the
+  chunked rows read at most 16 windows (about 6,000 words).
 - The intervals are wide (about ±0.15 to 0.25 recall), because the rest of the
   collection outside the pools is sampled at roughly 1 in 1,100. One relevant
   document there carries about 1,100 documents' weight. On 202, one such

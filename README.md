@@ -15,7 +15,13 @@ contenders so far:
 
 - BM25 keyword search (`bm25s`), with the request text as the query;
 - dense vectors (`BAAI/bge-small-en-v1.5`, cosine similarity);
-- logistic regression on TF-IDF, trained only on each request's seed labels.
+- logistic regression on TF-IDF, trained only on each request's seed labels;
+- a cross-encoder (`ms-marco-MiniLM-L-6-v2`) fine-tuned per request in a
+  hand-written PyTorch loop, reading each document in overlapping windows.
+
+Contenders are compared by the paired difference of their recall on the same
+bootstrap resamples. PREREGISTRATION.md records the hypotheses, the rules and
+every change to them, with dates.
 
 DESIGN.md describes what exists and how the estimate works.
 
@@ -27,7 +33,10 @@ code writes document text to logs, MLflow or results.
 
 - Linux (macOS needs GNU coreutils for `sha256sum`), bash, Python 3.11, [uv](https://docs.astral.sh/uv/);
 - `curl`, `gunzip` and `sha256sum`; `gcc` and `join` (coreutils) for NIST's scorer;
-- about 6 GB free disk space and 16 GB of RAM for the full BM25 index.
+- about 6 GB free disk space and 16 GB of RAM for the full BM25 index;
+- for the cross-encoder, a GPU: on an 8-vCPU machine it is roughly 150 hours
+  (`cull crossenc-time` measures and estimates). `vertex/` builds a container
+  for one GPU.
 
 ## Fetch
 
@@ -68,6 +77,12 @@ uv run python -m cull bm25       # full-collection BM25 + NIST toolkit cross-che
 uv run python -m cull linear     # TF-IDF logistic regression on seed labels
 uv run python -m cull dense      # bge-small vectors (needs --extra dense)
 uv run python -m cull token-lengths  # share of docs over a 512-token cross-encoder window (needs --extra dense)
+uv run python -m cull dense-chunked  # dense, scored by each document's best window (needs --extra dense)
+uv run python -m cull crossenc-prep --work W     # cross-encoder job inputs (seed rows, scored ids, their text)
+uv run python -m cull crossenc-run --work W      # train + score (needs --extra dense; a GPU is advised)
+uv run python -m cull crossenc-report --work W   # estimates + MLflow
+uv run python -m cull compare        # paired differences, bulk what-if, H1/H4 readings
+uv run python -m cull coverage-sim   # interval coverage on simulated lakes (~30 min on 8 cores)
 
 uv run pytest                    # unit, leakage and synthetic smoke tests
 uv run pytest -m data            # step-4 pass rules on the real data (needs CULL_DATA)

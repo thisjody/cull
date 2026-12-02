@@ -22,6 +22,10 @@ dense = [
 track = [
   "mlflow>=2.14",
 ]
+claude = [
+  # judge-kit: the sealed held-out split, the vault and the Wilson intervals (pinned commit).
+  "judge-kit @ git+https://github.com/thisjody/judge-kit@b8fccb4a94bec8e21744697f4e21bfb9757eba4a",
+]
 dev = [
   "pytest>=8",
   "hypothesis>=6.100",
@@ -33,6 +37,9 @@ cull = "cull.cli:main"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # judge-kit is pinned to a commit
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cull"]

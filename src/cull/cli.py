@@ -690,6 +690,92 @@ def cmd_crossenc_time(args) -> None:
     print(json.dumps(est, indent=2))
 
 
+def _seal_vaults(seed_df: pd.DataFrame, root: Path) -> dict:
+    """judge-kit: per request, split the 0/1 seed documents into tune and held-out
+    (40% held out, seed 1, stratified by label) and seal the held-out ids by hash
+    before any prompt runs. Re-running checks the sealed split instead of resealing."""
+    from judge_kit import Vault, split
+
+    out = {}
+    for t in D.TOPICS:
+        ts = D.training_set(seed_df, t)
+        labels = {f"{t}:{d}": bool(lab) for d, lab in zip(ts.docids, ts.labels, strict=True)}
+        sp = split(labels, heldout_frac=0.4, seed=1)
+        v = Vault(root / f"vault-{t}")
+        try:
+            g = v.current()
+            if g.manifest_hash != sp.manifest_hash():
+                raise SystemExit(f"vault-{t}: the sealed held-out set is not this split")
+        except Exception as e:  # nothing sealed yet
+            if isinstance(e, SystemExit):
+                raise
+            v.seal(sp, labels)
+            g = v.current()
+        out[t] = {"vault": v, "manifest_hash": g.manifest_hash, "tune": v.tune_set(), "heldout": set(v.heldout_ids())}
+    return out
+
+
+def cmd_claude_pilot(args) -> None:
+    """Plan step 9: Claude on 50 tune-split seed documents, each judged twice. Counts only."""
+    import hashlib
+    import subprocess
+
+    from cull import chunking
+    from cull.topics import REQUESTS
+
+    from cull.contenders import claude_judge as J
+    from cull.contenders import crossenc
+    from cull.corpus_access import text_getter
+    from cull.track import scoring_run, sha256_file
+
+    p = _paths()
+    seed = D.read_seed(p["seed"])
+    jroot = p["dir"] / "judge"
+    jroot.mkdir(parents=True, exist_ok=True)
+    vaults = _seal_vaults(seed, jroot)
+    tune = {i: lab for t in D.TOPICS for i, lab in vaults[t]["tune"].items()}
+    heldout = set().union(*(vaults[t]["heldout"] for t in D.TOPICS))
+    ids = J.pilot_ids(tune, args.n, seed=args.seed)
+    J.check_pilot(ids, heldout)
+
+    _, tok_rev, tok = crossenc.load()
+    get = text_getter(p["corpus"], [i.split(":", 1)[1] for i in ids])
+    texts = {}
+    for t in D.TOPICS:
+        tid = [i for i in ids if i.startswith(f"{t}:")]
+        qlen = len(tok(REQUESTS[t], add_special_tokens=False)["input_ids"])
+        cut = J.cut_at_cap(tok, get([i.split(":", 1)[1] for i in tid]), chunking.doc_tokens_per_window(qlen))
+        texts.update(zip(tid, cut, strict=True))
+    labels = {i: tune[i] for i in ids}
+    cli_version = subprocess.run([os.environ.get("CULL_CLAUDE_BIN", "claude"), "--version"], capture_output=True, text=True).stdout.strip()
+    params = {"contender": "claude-pilot", **J.PARAMS, "n_docs": len(ids), "repeats": args.repeats, "workers": args.workers,
+              "pilot_seed": args.seed, "split": "judge-kit split(heldout_frac=0.4, seed=1) per request", "claude_cli": cli_version,
+              "window_tokenizer_revision": tok_rev, "rubric_sha256": hashlib.sha256(J.RUBRIC.encode()).hexdigest()}
+    with scoring_run("claude-pilot", params, _inputs("seed", "corpus")) as log:
+        import mlflow
+
+        for t in D.TOPICS:
+            mlflow.set_tag(f"vault_manifest.{t}", vaults[t]["manifest_hash"])
+            mlflow.set_tag(f"system_prompt_sha256.{t}", hashlib.sha256(J.system_prompt(t).encode()).hexdigest())
+        summary = J.run_pilot(texts, labels, repeats=args.repeats, workers=args.workers, judgments_path=jroot / "pilot_judgments.jsonl")
+        proj = J.projection(summary, args.workers)
+        mlflow.log_dict({"pilot_ids": ids, "sealed_heldout_counts": {t: len(vaults[t]["heldout"]) for t in D.TOPICS}}, "claude_pilot_ids.json")
+        mlflow.log_dict({"summary": summary, "projection": proj}, "claude_pilot_summary.json")
+        flat = {
+            "calls": summary["calls"], "errors": summary["errors"], "total_wall_s": summary["total_wall_s"],
+            "wall_s_per_call_mean": summary["wall_s_per_call"].get("mean", 0), "wall_s_per_call_p95": summary["wall_s_per_call"].get("p95", 0),
+            "input_tokens_mean": summary["input_tokens"].get("mean", 0), "output_tokens_mean": summary["output_tokens"].get("mean", 0),
+            "doc_tokens_mean": summary["doc_tokens"].get("mean", 0), "overhead_tokens": summary["overhead_tokens"] or 0,
+            "thinking_tokens_total": summary["thinking_tokens_total"], "self_agreement": summary["self_agreement"]["rate"] or 0,
+            **{f"label_agreement.{r}": v["rate"] or 0 for r, v in summary["label_agreement"].items()},
+            **{f"projection.{k}": v for k, v in proj.items() if isinstance(v, (int, float)) and v is not None},
+        }
+        log.metrics(flat)
+    _write_json(p["results"] / "claude_pilot.json", {"params": params, "summary": summary, "projection": proj,
+                                                      "judgments_sha256": sha256_file(jroot / "pilot_judgments.jsonl")})
+    print(json.dumps({"summary": summary, "projection": proj}, indent=2, default=float))
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="cull")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -708,6 +794,12 @@ def main(argv: list[str] | None = None) -> None:
     cs = sub.add_parser("coverage-sim", help="Amendment 1: interval coverage on simulated lakes")
     cs.add_argument("--sims", type=int, default=500)
     cs.set_defaults(fn=cmd_coverage_sim)
+    cp = sub.add_parser("claude-pilot", help="plan step 9: Claude on 50 tune-split seed documents, twice")
+    cp.add_argument("--n", type=int, default=50)
+    cp.add_argument("--repeats", type=int, default=2)
+    cp.add_argument("--workers", type=int, default=4)
+    cp.add_argument("--seed", type=int, default=20261202)
+    cp.set_defaults(fn=cmd_claude_pilot)
     ct = sub.add_parser("crossenc-time", help="seconds per window on this machine, and the estimate for change C")
     ct.add_argument("--steps", type=int, default=3)
     ct.set_defaults(fn=cmd_crossenc_time)

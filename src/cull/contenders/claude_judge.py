@@ -97,6 +97,14 @@ SHARES_WORDS = {
     "request describes even when it never uses the request's own terms: for example a deal, its structure, its "
     "accounting, its approval or the people working on it, rather than the name the request gives it. Shared "
     "words alone don't make a document responsive, and missing words alone don't make it unresponsive.",
+    # Round 3 (after round 2: recall 0.53, specificity 0.95; 206 still 1/10): round 2 plus short or
+    # informal communications of the kind the request names.
+    3: "Judge by subject, not by vocabulary. A document is responsive if it deals with the kind of matter the "
+    "request describes even when it never uses the request's own terms: for example a deal, its structure, its "
+    "accounting, its approval or the people working on it, rather than the name the request gives it. A short, "
+    "informal or forwarded message that reports, arranges or follows up a communication of the kind the request "
+    "names counts too, even if most of it is about something else. Shared words alone don't make a document "
+    "responsive, and missing words alone don't make it unresponsive.",
 }
 
 

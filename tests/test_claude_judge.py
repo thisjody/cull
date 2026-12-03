@@ -78,7 +78,7 @@ def test_system_prompt_has_rubric_request_and_definitions_only_for_201():
     ],
 )
 def test_parse_reply(result, ok):
-    j = J.parse_reply(fake_reply(result=result))
+    j = J.parse_reply(fake_reply(result=result), accept_v0=True)  # the pilot's (v0) reply shape
     assert (j.error is None) == ok
     if ok:
         assert isinstance(j.responsive, bool) and 0 <= j.confidence <= 100
@@ -355,3 +355,51 @@ def test_agreement_by_request_and_selection_key():
     assert a["206"]["specificity"]["rate"] == 1.0
     assert a["201"]["auc"] == 1.0  # ranked right, called wrong
     assert J.selection_key(a) == pytest.approx((1.0 + 0.5) / 2)
+
+
+# ---------------------------------------------------------------- second review round
+
+
+def test_append_after_a_torn_line_keeps_the_new_record(tmp_path):
+    path = tmp_path / "j.jsonl"
+    path.write_text(json.dumps({"key": "206:a", "likelihood": 5.0, "responsive": False}) + "\n" + '{"key": "206:b", "lik')
+    J.judge_many([("206:b", "SYS", "doc b")], path, workers=1, runner=lambda a, s, c: fake_reply(result='{"likelihood": 70, "reason": "r"}'), log=lambda s: None)
+    got = J.load_judgments(path)
+    assert set(got) == {"206:a", "206:b"} and got["206:b"].likelihood == 70
+
+
+def test_judgments_are_fsynced_as_they_land(tmp_path, monkeypatch):
+    synced = []
+    real = J.os.fsync
+    monkeypatch.setattr(J.os, "fsync", lambda fd: (synced.append(fd), real(fd)))
+    jobs = [(f"206:d{i}", "SYS", f"doc {i}") for i in range(4)]
+    J.judge_many(jobs, tmp_path / "j.jsonl", workers=2, runner=lambda a, s, c: fake_reply(result='{"likelihood": 70, "reason": "r"}'), log=lambda s: None)
+    assert len(synced) == 4
+
+
+def test_limit_errors_stop_the_queue(tmp_path):
+    sent = []
+
+    def runner(argv, stdin, cwd):
+        sent.append(stdin)
+        return json.dumps({"type": "result", "subtype": "error", "is_error": True, "result": "Claude usage limit reached", "usage": {}})
+
+    jobs = [(f"206:d{i}", "SYS", f"doc {i}") for i in range(200)]
+    res, info = J.judge_many(jobs, tmp_path / "j.jsonl", workers=1, runner=runner, log=lambda s: None, abort_after_limit_errors=5)
+    assert info["aborted"] and len(sent) == 5 and info["new_calls"] == 5
+
+
+def test_v1_runs_reject_the_v0_reply_shape():
+    reply = fake_reply(result='{"responsive": true, "confidence": 90, "reason": "r"}')
+    assert J.parse_reply(reply).error == "reply_no_likelihood"
+    assert J.parse_reply(reply, accept_v0=True).likelihood == 90
+
+
+def test_first_pilot_format_records_are_skipped(tmp_path):
+    path = tmp_path / "j.jsonl"
+    path.write_text(json.dumps({"id": "206:a", "run": 1, "responsive": True}) + "\n")
+    assert J.load_judgments(path) == {}
+
+
+def test_selected_round_ties_go_to_the_earlier_round():
+    assert J.selected_round({0: 0.6, 1: 0.7, 2: 0.7, 3: 0.65}) == 1

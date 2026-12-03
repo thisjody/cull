@@ -220,15 +220,18 @@ each judged twice, draft rubric v0) ran before this and is reported as a pilot.
   request: agreement, recall, specificity (Wilson intervals), Cohen's kappa
   (judge-kit's bootstrap interval) and the likelihood ranking's AUC.
 - **The test sample** opens only after that, and only on Jody's go. The run
-  pauses after its first 1,000 calls for a usage check.
+  pauses after about its first 1,000 judged documents for a usage check.
 
 ## Change E (2026-12-02, Jody's decision 3): the hybrid's bands
 
 Fixed before any test judgment (`cull hybrid-freeze` writes them, hashed; the
 test run refuses to start without them).
 
-- The linear model ranks the whole collection (score descending, ties by docid
-  ascending).
+- The linear model ranks the collection (score descending, ties by docid
+  ascending). *Clarification, 2026-12-03, from the code review, before any test
+  judgment or hybrid number:* each request's seed documents are left out of that
+  ranking, as they are out of the estimator's population, so the bands sit
+  around the same 20,000 cut the estimator uses.
 - **Headline band, 5%:** 34,280 documents, centred on the 20,000 cut: linear
   ranks 2,861 to 37,140 inclusive (17,140 on each side of the cut).
 - **10% row:** 68,559 documents. It can't be centred without passing rank 1, so

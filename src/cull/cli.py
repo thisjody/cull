@@ -837,6 +837,13 @@ def cmd_claude_run(args) -> None:
                     v.record_tune(cfg, note=f"round {args.round}: the 'merely shares words' sentence")
         jpath = jroot / f"tune_r{args.round}.jsonl"
     elif args.phase == "heldout":
+        keys = {}
+        for n in range(4):
+            f = p["results"] / f"claude_tune_r{n}.json"
+            if f.exists():
+                keys[n] = json.loads(f.read_text())["selection_key"]
+        if not keys or J.selected_round(keys) != args.round:
+            raise SystemExit(f"round {args.round} is not the pre-registered pick (best selection key over rounds {sorted(keys)})")
         lpath = jroot / f"heldout_labels_r{args.round}.json"
         for t in D.TOPICS:
             g = vaults[t]["vault"].current()
@@ -875,21 +882,25 @@ def cmd_claude_run(args) -> None:
     params = {"contender": f"claude-{args.phase}", **J.PARAMS, "round": args.round, "config_hash": ch, "workers": args.workers,
               "claude_cli": _claude_cli_version(), "window_tokenizer_revision": tok_rev, "rubric_sha256": J.sha256(rubric),
               "tune_per_label": TUNE_PER_LABEL, "tune_sample_seed": TUNE_SAMPLE_SEED, "items": len(ids)}
-    with scoring_run(f"claude-{args.phase}-r{args.round}", params, _inputs("seed", "corpus")) as log:
+    inputs = _inputs("seed", "corpus") if args.phase != "test" else {**_inputs("seed", "corpus", "qrels"), "hybrid_bands": jroot / "hybrid_bands.json"}
+    with scoring_run(f"claude-{args.phase}-r{args.round}", params, inputs) as log:
         import mlflow
 
         for t in D.TOPICS:
             mlflow.set_tag(f"vault_manifest.{t}", vaults[t]["manifest_hash"])
             mlflow.set_tag(f"system_prompt_sha256.{t}", J.sha256(systems[t]))
         res, info = J.judge_many(jobs, jpath, args.workers, max_new=max_new)
-        # One retry pass for calls that ended in an error.
-        if max_new is None and any(res[i].error for i in ids if i in res):
+        # One retry pass for calls that ended in an error, unless a rate or usage limit stopped the run.
+        if max_new is None and not info["aborted"] and any(res[i].error for i in ids if i in res):
             res, info2 = J.judge_many(jobs, jpath, args.workers)
             info["new_calls"] += info2["new_calls"]
+            info["wall_s"] += info2["wall_s"]
+            info["aborted"] = info2["aborted"]
         judged = {i: res[i] for i in ids if i in res}
         use = J.usage_summary(judged.values())
         out = {"phase": args.phase, "round": args.round, "config_hash": ch, "rubric_sha256": J.sha256(rubric),
-               "items": len(ids), "judged": len(judged), "new_calls": info["new_calls"], "wall_s": info["wall_s"], "usage": use}
+               "items": len(ids), "judged": len(judged), "new_calls": info["new_calls"], "wall_s": info["wall_s"],
+               "stopped_on_limit_errors": info["aborted"], "usage": use}
         if args.phase == "heldout":
             missing = [i for i in ids if i not in judged or judged[i].error]
             if missing:
@@ -908,7 +919,10 @@ def cmd_claude_run(args) -> None:
         if args.phase == "test" and len(J.load_judgments(jpath)) < len(ids) and not args.past_usage_check:
             print("== usage-check", flush=True)
             out["paused_at_usage_check"] = True
+        out["items_without_judgment"] = sum(i not in judged or judged[i].error is not None for i in ids)
         mlflow.set_tag("sha256.judgments", sha256_file(jpath))
+        if args.phase == "test":
+            mlflow.set_tag("sha256.hybrid_bands", sha256_file(jroot / "hybrid_bands.json"))
         mlflow.log_dict({"ids_count": len(ids), "per_request": {str(t): sum(i.startswith(f"{t}:") for i in ids) for t in D.TOPICS}}, "items.json")
         log.metrics(_numbers(out))
     name = f"claude_{args.phase}_r{args.round}.json" if args.phase != "test" else "claude_test.json"
@@ -916,6 +930,10 @@ def cmd_claude_run(args) -> None:
     print(json.dumps(out, indent=2, default=float))
     if out.get("paused_at_usage_check"):
         raise SystemExit(3)  # stage.sh logs "exit 3", not "done": resume with --past-usage-check
+    if out["stopped_on_limit_errors"]:
+        raise SystemExit(4)  # a rate or usage limit: rerun later, it resumes
+    if out["items_without_judgment"]:
+        raise SystemExit(5)  # errors remain after the retry: rerun, it retries only those
 
 
 def cmd_linear_full(args) -> None:
@@ -973,14 +991,15 @@ def cmd_hybrid(args) -> None:
     samples = _samples(qrels, seed)
     lf = pd.read_parquet(p["scores"] / "linear-full.parquet")
     judged = J.load_judgments(jroot / "test.jsonl")
-    inputs = {**_inputs("qrels", "seed"), "linear_full": p["scores"] / "linear-full.parquet", "test_judgments": jroot / "test.jsonl"}
+    inputs = {**_inputs("qrels", "seed"), "linear_full": p["scores"] / "linear-full.parquet", "test_judgments": jroot / "test.jsonl",
+              "hybrid_bands": jroot / "hybrid_bands.json"}
     out = {"bands_hash": bh, "bands": {}}
     with scoring_run("hybrid", {"contender": "hybrid", "k": K, "bands_hash": bh}, inputs) as log:
         for name, band in hybrid.BANDS.items():
             sc = {}
             for t in D.TOPICS:
                 f = lf[lf["topic"] == t]
-                ranks = pd.Series(hybrid.linear_ranks(f["score"].to_numpy(), f["docid"].to_numpy(dtype=object)), index=f["docid"].to_numpy())
+                ranks = pd.Series(hybrid.linear_ranks(f["score"].to_numpy(), f["docid"].to_numpy(dtype=object), D.seed_ids(seed, t)), index=f["docid"].to_numpy())
                 s = samples[t]
                 lr = ranks.loc[list(s.docids)].to_numpy()
                 lk = np.array([judged[f"{t}:{d}"].likelihood if f"{t}:{d}" in judged and judged[f"{t}:{d}"].error is None else np.nan for d in s.docids])

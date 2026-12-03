@@ -50,7 +50,7 @@ def world(tmp_path, monkeypatch):
     return tmp_path, calls
 
 
-def test_tune_round_records_judge_kit_rounds_only_from_round_one(world):
+def test_tune_round_records_judge_kit_rounds_only_from_round_one(world, monkeypatch):
     tmp, calls = world
     cli.main(["claude-run", "--phase", "tune", "--round", "0", "--workers", "2"])
     out = json.loads((tmp / "results" / "claude_tune_r0.json").read_text())
@@ -59,28 +59,29 @@ def test_tune_round_records_judge_kit_rounds_only_from_round_one(world):
     from judge_kit import Vault
 
     assert Vault(tmp / "judge" / "vault-206").current().tune_rounds == 0
-    J.SHARES_WORDS[1] = "A loosened sentence."
-    try:
-        cli.main(["claude-run", "--phase", "tune", "--round", "1", "--workers", "2"])
-        cli.main(["claude-run", "--phase", "tune", "--round", "1", "--workers", "2"])  # resume: no new calls, no second record
-        assert Vault(tmp / "judge" / "vault-206").current().tune_rounds == 1
-    finally:
-        del J.SHARES_WORDS[1]
+    monkeypatch.setitem(J.SHARES_WORDS, 1, "A loosened sentence.")
+    cli.main(["claude-run", "--phase", "tune", "--round", "1", "--workers", "2"])
+    n = len(calls)
+    cli.main(["claude-run", "--phase", "tune", "--round", "1", "--workers", "2"])  # resume: no new calls, no second record
+    assert len(calls) == n
+    assert Vault(tmp / "judge" / "vault-206").current().tune_rounds == 1
 
 
 def test_test_phase_refused_before_the_heldout_open_then_pauses_at_the_usage_check(world, monkeypatch):
     tmp, calls = world
     with pytest.raises(SystemExit):
         cli.main(["claude-run", "--phase", "test", "--round", "0"])
+    with pytest.raises(SystemExit):  # no tuning round scored yet: no pre-registered pick to freeze
+        cli.main(["claude-run", "--phase", "heldout", "--round", "0"])
+    cli.main(["claude-run", "--phase", "tune", "--round", "0", "--workers", "2"])
+    monkeypatch.setitem(J.SHARES_WORDS, 1, "A loosened sentence.")
+    with pytest.raises(SystemExit):  # round 1 was never scored, round 0 is the pick
+        cli.main(["claude-run", "--phase", "heldout", "--round", "1"])
     cli.main(["claude-run", "--phase", "heldout", "--round", "0", "--workers", "2"])
     out = json.loads((tmp / "results" / "claude_heldout_r0.json").read_text())
     assert out["agreement"]["all"]["missing"] == 0 and out["agreement"]["all"]["auc"] == 1.0
-    J.SHARES_WORDS[1] = "A loosened sentence."
-    try:
-        with pytest.raises(SystemExit):  # the set is spent: no second open, not even for another prompt
-            cli.main(["claude-run", "--phase", "heldout", "--round", "1"])
-    finally:
-        del J.SHARES_WORDS[1]
+    with pytest.raises(SystemExit):  # the set is spent: no second open, not even for another prompt
+        cli.main(["claude-run", "--phase", "heldout", "--round", "1"])
     cli.main(["claude-run", "--phase", "heldout", "--round", "0"])  # same config: rescored from the kept labels, no calls
     with pytest.raises(SystemExit):  # hybrid bands not frozen yet
         cli.main(["claude-run", "--phase", "test", "--round", "0"])
@@ -89,6 +90,8 @@ def test_test_phase_refused_before_the_heldout_open_then_pauses_at_the_usage_che
     before = len(calls)
     with pytest.raises(SystemExit) as e:
         cli.main(["claude-run", "--phase", "test", "--round", "0", "--workers", "2"])
+    test_run = __import__("mlflow").search_runs(experiment_names=["cull-recall-at-20k"], filter_string="tags.mlflow.runName = 'claude-test-r0'", output_format="list")[0]
+    assert "sha256.qrels" in test_run.data.tags and "sha256.hybrid_bands" in test_run.data.tags
     assert e.value.code == 3 and len(calls) - before == 10
     with pytest.raises(SystemExit) as e:  # still paused without the flag
         cli.main(["claude-run", "--phase", "test", "--round", "0"])

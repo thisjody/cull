@@ -86,6 +86,12 @@ uv run python -m cull crossenc-report --work W --usd-per-hour R   # estimates + 
 uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents, twice (needs --extra claude
                                      # --extra dense --extra track, the Claude Code CLI and a login;
                                      # CULL_CLAUDE_BIN names the binary)
+uv run python -m cull claude-run --phase tune --round N     # Claude tuning round N on the tune split
+uv run python -m cull claude-run --phase heldout --round N  # the one sealed check (only the pre-registered pick)
+uv run python -m cull claude-run --phase test --round N     # the test sample; pauses at ~1,000 (exit 3) until --past-usage-check
+uv run python -m cull linear-full    # linear scores for the whole collection (the hybrid's ranking)
+uv run python -m cull hybrid-freeze  # freeze the hybrid's bands, before any test judgment
+uv run python -m cull hybrid         # the hybrid's recall for each band
 uv run python -m cull compare        # paired differences, bulk what-if, H1/H4 readings
 uv run python -m cull coverage-sim   # interval coverage on simulated lakes (~30 min on 8 cores)
 

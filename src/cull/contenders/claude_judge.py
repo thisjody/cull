@@ -217,7 +217,7 @@ def _num(x) -> float | None:
     return float(x)
 
 
-def parse_reply(stdout: str, expected_model: str | None = MODEL) -> Judgment:
+def parse_reply(stdout: str, expected_model: str | None = MODEL, accept_v0: bool = False) -> Judgment:
     """A `claude -p --output-format json` reply -> Judgment. Errors are categories, never reply text."""
     try:
         d = json.loads(stdout)
@@ -266,6 +266,9 @@ def parse_reply(stdout: str, expected_model: str | None = MODEL) -> Judgment:
             j.error = "reply_likelihood_invalid"
             return j
         j.likelihood, j.responsive = lk, lk >= YES_AT
+    elif not accept_v0:
+        j.error = "reply_no_likelihood"
+        return j
     else:
         r, c = obj.get("responsive"), _num(obj.get("confidence"))
         if not isinstance(r, bool):
@@ -301,13 +304,13 @@ def subprocess_runner(argv_: list[str], stdin: str, cwd: str) -> str:
     return r.stdout
 
 
-def judge_one(system: str, text: str, runner: Runner | None = None, expected_model: str | None = MODEL) -> Judgment:
+def judge_one(system: str, text: str, runner: Runner | None = None, expected_model: str | None = MODEL, accept_v0: bool = False) -> Judgment:
     """One call. Never raises: a failure is recorded as an error category."""
     runner = runner or subprocess_runner
     t0 = time.monotonic()
     try:
         with tempfile.TemporaryDirectory(prefix="cull-judge-") as cwd:
-            j = parse_reply(runner(argv(system), user_prompt(text), cwd), expected_model)
+            j = parse_reply(runner(argv(system), user_prompt(text), cwd), expected_model, accept_v0)
     except RunnerError as e:
         j = Judgment(error=f"runner:{e.kind}")
     except Exception as e:  # noqa: BLE001 - one bad call must not end the run
@@ -319,6 +322,7 @@ def judge_one(system: str, text: str, runner: Runner | None = None, expected_mod
 # ---------------------------------------------------------------- many calls, incremental and resumable
 
 _FIELDS = {f.name for f in fields(Judgment)}
+LIMIT_KINDS = ("rate_limit", "usage_limit", "429", "529", "overloaded")
 
 
 def load_judgments(path) -> dict[str, Judgment]:
@@ -332,6 +336,8 @@ def load_judgments(path) -> dict[str, Judgment]:
             rec = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(rec, dict) or "key" not in rec:
+            continue  # the first pilot run's format ({"id", "run"}) is not resumable
         out[rec["key"]] = Judgment(**{k: v for k, v in rec.items() if k in _FIELDS})
     return out
 
@@ -344,30 +350,52 @@ def judge_many(
     expected_model: str | None = MODEL,
     log: Callable[[str], None] = print,
     max_new: int | None = None,
+    accept_v0: bool = False,
+    abort_after_limit_errors: int = 8,
 ) -> tuple[dict[str, Judgment], dict]:
     """Judge (key, system, text) jobs, `workers` at a time.
 
     With `path`, every judgment is appended and fsynced as it lands, and keys that
     already have an error-free judgment there are skipped, so a rerun resumes.
     Keys whose last judgment was an error are tried again. `max_new` caps the calls
-    made by this invocation. Returns ({key: judgment}, {"new_calls", "wall_s"}).
+    made by this invocation. After `abort_after_limit_errors` consecutive rate- or
+    usage-limit errors the remaining jobs are not sent (info["aborted"] is True), so
+    a limit never burns through the queue. Returns ({key: judgment}, {"new_calls",
+    "wall_s", "aborted"}).
     """
     done = load_judgments(path) if path is not None else {}
     todo = [j for j in jobs if j[0] not in done or done[j[0]].error is not None]
     if max_new is not None:
         todo = todo[:max_new]
     lock = threading.Lock()
-    fh = open(path, "a") if path is not None else None  # noqa: SIM115
+    fh = None
+    if path is not None:
+        p = Path(path)
+        torn = p.exists() and p.stat().st_size > 0 and not p.read_bytes().endswith(b"\n")
+        fh = open(p, "a")  # noqa: SIM115
+        if torn:  # a run killed mid-line: end that line so the next record stands alone
+            fh.write("\n")
     results = {k: v for k, v in done.items()}
     t0 = time.monotonic()
-    count = {"n": 0}
+    count = {"n": 0, "limit_run": 0, "sent": 0}
+    stop = threading.Event()
 
     def work(job):
+        if stop.is_set():
+            return
         key, system, text = job
-        j = judge_one(system, text, runner, expected_model)
+        with lock:
+            count["sent"] += 1
+        j = judge_one(system, text, runner, expected_model, accept_v0)
         with lock:
             results[key] = j
             count["n"] += 1
+            if j.error and any(k in j.error for k in LIMIT_KINDS):
+                count["limit_run"] += 1
+                if count["limit_run"] >= abort_after_limit_errors:
+                    stop.set()
+            else:
+                count["limit_run"] = 0
             if fh is not None:
                 fh.write(json.dumps({"key": key, **asdict(j)}) + "\n")
                 fh.flush()
@@ -381,7 +409,9 @@ def judge_many(
     finally:
         if fh is not None:
             fh.close()
-    return results, {"new_calls": len(todo), "wall_s": time.monotonic() - t0}
+    if stop.is_set():
+        log(f"stopped after {abort_after_limit_errors} limit errors in a row")
+    return results, {"new_calls": count["sent"], "wall_s": time.monotonic() - t0, "aborted": stop.is_set()}
 
 
 def cut_at_cap(tokenizer, texts: Sequence[str], length: int, max_windows: int | None = None) -> list[str]:
@@ -507,6 +537,11 @@ def usage_summary(judged: Iterable[Judgment]) -> dict:
     }
 
 
+def selected_round(keys: Mapping[int, float]) -> int:
+    """The pre-registered pick: the highest selection key, ties to the earlier round."""
+    return max(sorted(keys), key=lambda n: (keys[n], -n))
+
+
 def selection_key(summary: Mapping) -> float:
     """The rule that picks the final tuning round, fixed before round 0 ran: the mean over
     requests of each request's balanced accuracy, (recall + specificity) / 2, on the
@@ -541,8 +576,8 @@ def run_pilot(
     jobs = [(f"baseline:{k}", BASELINE_SYSTEM, BASELINE_DOC) for k in (1, 2)]
     jobs += [(f"run{r}:{i}", system_prompt(int(i.split(":", 1)[0]), rubric), texts[i]) for r in range(1, repeats + 1) for i in sorted(texts)]
     # The baselines are not judgments of a document: no model check on them beyond the CLI's own.
-    base_res, _ = judge_many(jobs[:2], judgments_path, 1, runner, expected_model=None, log=log)
-    res, info = judge_many(jobs[2:], judgments_path, workers, runner, log=log)
+    base_res, _ = judge_many(jobs[:2], judgments_path, 1, runner, expected_model=None, log=log, accept_v0=True)
+    res, info = judge_many(jobs[2:], judgments_path, workers, runner, log=log, accept_v0=rubric == RUBRIC_V0)
     log(f"pilot: {info['new_calls']} calls in {info['wall_s']:.0f}s")
     base = [base_res[k] for k in ("baseline:1", "baseline:2")]
     base_in = [b.prompt_tokens for b in base if b.prompt_tokens is not None and b.error is None]

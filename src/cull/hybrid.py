@@ -1,8 +1,10 @@
 """Contender 5: the hybrid. The linear model ranks the whole collection; Claude re-orders a band.
 
 Design (Jody, 2026-12-02, decision 3):
-- The band is a run of ranks in the linear model's full-collection ranking
+- The band is a run of ranks in the linear model's ranking of the collection
   (score descending, ties by docid ascending), placed around the 20,000 cut.
+  The request's seed documents are left out of that ranking, as they are out of
+  the estimator's population (clarified 2026-12-03, before any test judgment).
 - Headline, 5% of the collection: 34,280 documents (685,592 x 0.05, rounded),
   centred on the cut, so 17,140 ranks on each side of it: ranks 2,861 to
   37,140 inclusive.
@@ -57,7 +59,7 @@ BANDS = {name: centred_band(size) for name, size in BAND_SIZES.items()}
 
 def config() -> dict:
     return {
-        "linear_ranking": "linear full-collection scores, descending, ties by docid ascending",
+        "linear_ranking": "linear scores over the collection minus the request's seed documents, descending, ties by docid ascending",
         "cut": CUT,
         "collection": N,
         "bands": {k: {"size": BAND_SIZES[k], "ranks": list(v)} for k, v in BANDS.items()},
@@ -93,8 +95,20 @@ def check_frozen(path) -> str:
     return freeze_config(p)
 
 
-def linear_ranks(scores: np.ndarray, docids: np.ndarray) -> np.ndarray:
-    """1-based rank of every document in a full-collection ranking (score desc, docid asc)."""
+def linear_ranks(scores: np.ndarray, docids: np.ndarray, exclude=frozenset()) -> np.ndarray:
+    """1-based rank of every document in a full-collection ranking (score desc, docid asc).
+
+    Documents in `exclude` (the request's seed documents) are left out of the ranking and
+    get rank 0: the estimator's population, and so its 20,000 cut, is the non-seed
+    collection, and the bands are placed in that ranking."""
+    docids = np.asarray(docids, dtype=object)
+    keep = np.array([d not in exclude for d in docids], dtype=bool)
+    ranks = np.zeros(len(docids), dtype=np.int64)
+    ranks[keep] = _ranks(np.asarray(scores)[keep], docids[keep])
+    return ranks
+
+
+def _ranks(scores: np.ndarray, docids: np.ndarray) -> np.ndarray:
     order = E.rank_order(scores, docids)
     ranks = np.empty(len(order), dtype=np.int64)
     ranks[order] = np.arange(1, len(order) + 1)

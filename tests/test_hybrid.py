@@ -59,3 +59,8 @@ def test_freeze_writes_once_and_checks(tmp_path):
     p.write_text(json.dumps(d))
     with pytest.raises(RuntimeError):
         H.check_frozen(p)
+
+
+def test_seed_documents_are_left_out_of_the_linear_ranking():
+    r = H.linear_ranks(np.array([0.9, 0.8, 0.7, 0.6]), np.array(["a", "s", "b", "c"], dtype=object), exclude=frozenset({"s"}))
+    assert r.tolist() == [1, 0, 2, 3]

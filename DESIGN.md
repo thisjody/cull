@@ -2,9 +2,9 @@
 
 Status 2026-12-02: plan steps 0, 0b and 3 to 7 are built (repo, tracking, data,
 scorer, BM25, dense, linear, the PyTorch fine-tune), plus Amendment 1 and the
-chunked windows (PREREGISTRATION.md). Claude has its step-9 pilot only. Not yet
-built: Claude's tuning, sealed check and test-sample run, the hybrid and the
-write-up.
+chunked windows (PREREGISTRATION.md). Claude: the step-9 pilot, the tuning
+rounds and the sealed held-out check have run; its test-sample run and the
+hybrid are built and wait for Jody's go. Not yet built: the write-up.
 
 ## The question
 
@@ -152,38 +152,65 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     torch at the same version from PyTorch's CUDA index, TF32 matmuls on, and
     the model revision baked in. GPU arithmetic is not bit-reproducible.
 
-- **Claude** (`cull.contenders.claude_judge`; plan step 9, the pilot, so far).
-  One headless `claude -p` call per document, on the Claude subscription, in a
-  fresh empty directory with judge-kit's lockdown flags (no tools, MCP servers,
-  settings or saved session). `--system-prompt` replaces Claude Code's own
-  prompt with the draft rubric, the request and, for 201, Complaint J's
-  definition of Prepay Transactions (paragraph 10). Model `claude-sonnet-5-5`,
-  effort `low`; the thinking tokens each call used are recorded. The document
-  goes on stdin, cut where the cross-encoder stops reading (16 windows). The
-  reply must hold a JSON object with a boolean `responsive` and a `confidence`
-  from 0 to 100; prose or a code fence around it is tolerated, a missing reason
-  is recorded as none, and anything else is an error, not a guess. Reasons stay
-  in the private judgments file beside the data, never in logs, MLflow or the
-  repo. The pilot's MLflow run does log the pilot's document ids (no text), as
-  the pilot brief asked.
+- **Claude** (`cull.contenders.claude_judge`). One headless `claude -p` call
+  per document, on the Claude subscription, in a fresh empty directory with
+  judge-kit's lockdown flags (no tools, MCP servers, settings or saved
+  session). `--system-prompt` replaces Claude Code's own prompt with the rubric,
+  the request and, for 201, Complaint J's definition of Prepay Transactions
+  (paragraph 10). Model `claude-sonnet-5-5`, effort `low`; a reply reporting
+  another model is an error. The document goes on stdin, cut where the
+  cross-encoder stops reading (16 windows).
+  - **Rubric v1** (round 0 of tuning): Complaint J's wording (Volteron
+    Corporation, paragraph 8's "defendant", one line that in this collection the
+    Company is Enron). The reply holds a JSON object {"likelihood": 0-100,
+    "reason"}; prose or a code fence around it is tolerated, anything else is an
+    error, never a guess. Ranking runs on the likelihood; yes/no for agreement is
+    likelihood >= 50. The pilot's draft (v0) format {responsive, confidence} is
+    accepted only for the pilot.
+  - Reasons stay in the private judgments files beside the data, never in logs,
+    MLflow or the repo. The pilot's MLflow run logs the pilot's document ids (no
+    text), as the pilot brief asked.
+  - **Judgments files** (`judge_many`): one JSON line per call, appended and
+    fsynced as it lands (a torn last line is ended before appending); a rerun
+    skips keys with an error-free judgment and retries the rest; a failed call is
+    recorded as an error category and the run goes on; after 8 rate- or
+    usage-limit errors in a row the queue stops.
   - **Sealed split (judge-kit, pinned commit).** Per request, the 0/1 seed
     documents split 60/40 into tune and held-out (seed 1, stratified by label);
     the held-out ids are sealed by hash before any prompt runs. A rerun checks
     the sealed split rather than resealing.
-  - **Pilot** (`cull claude-pilot`): 50 tune-split documents, spread over
-    request and label, each judged twice, 4 calls at a time. It reports wall
-    time, errors, tokens, self-agreement and agreement with the seed labels
-    (Wilson intervals), and projects the full run's hours and the full-lake
-    API-equivalent cost (Sonnet 5.5, list and batch). Tokens: the CLI caches
-    the prompt, so a call's prompt is input + cache creation + cache read; the
-    CLI's own overhead is a measured baseline call, subtracted (lid has no API
-    key for the token-counting endpoint). What remains (`doc_tokens`) is the
-    rubric, request, definition and document together. The full-lake cost
-    multiplies the pilot's mean by 685,592: the pilot documents are seed
-    documents, which run longer than the collection's, so it is a ceiling, not
-    a lake-weighted figure.
-  - Not built yet: the tuning rounds, the sealed check, the test-sample run
-    and the hybrid (its unsure band is still open with Jody).
+  - **Pilot** (`cull claude-pilot`, plan step 9): 50 tune-split documents,
+    spread over request and label, each judged twice, 4 calls at a time; wall
+    time, errors, tokens, self-agreement and label agreement (Wilson), and a
+    projection. Tokens: the CLI caches the prompt, so a call's prompt is input +
+    cache creation + cache read; the CLI's overhead (a measured baseline call)
+    is subtracted (no API key on lid for the token-counting endpoint). What
+    remains (`doc_tokens`) is rubric, request, definition and document together.
+    The full-lake cost is a ceiling: seed documents run longer than the lake's.
+  - **`cull claude-run`**, one phase per invocation, each resumable:
+    - `--phase tune --round N`: the fixed tuning sample (per request, up to 150
+      relevant and 150 not-relevant tune documents, seed 20261203) with round
+      N's rubric; rounds 1-3 are recorded as judge-kit tuning rounds. Agreement,
+      recall, specificity (Wilson), kappa and AUC per request.
+    - `--phase heldout --round N`: refuses any N but the pre-registered pick
+      (best mean per-request balanced accuracy, ties to the earlier round);
+      freezes it, judges every held-out document, opens the sealed set once and
+      keeps its labels.
+    - `--phase test --round N`: needs every vault opened for that config and
+      the hybrid's bands frozen; pauses after about 1,000 judged documents with
+      a `== usage-check` line and exit 3, and carries on only with
+      `--past-usage-check`. Exit 4 means a rate or usage limit stopped it, exit 5
+      that some documents still have no judgment; a rerun resumes either way.
+- **Hybrid** (`cull.hybrid`; `cull linear-full`, `cull hybrid-freeze`,
+  `cull hybrid`). The linear model scores the whole collection and ranks it
+  without the request's seed documents (they are outside the estimator's
+  population). The 5% band is ranks 2,861-37,140 (34,280 documents, centred on
+  the 20,000 cut); the 10% band is ranks 1-68,559 (clipped at rank 1). Inside a
+  band Claude's likelihood orders the documents, ties by the linear order;
+  outside it the linear order stands. The bands are frozen by hash before any
+  test judgment. The hybrid reuses Claude-alone's test judgments.
+
+Not yet run: Claude's test-sample run and the hybrid (both wait for Jody's go).
 
 ## Tracking (`cull.track`)
 
@@ -236,6 +263,11 @@ its pilot ids.
   parsing, prompt tokens including the cached parts, the pilot never drawing a
   held-out id (property), stratification, the vault seal and its reuse check,
   and no document text or reason in anything the pilot returns.
+- `test_claude_run.py` (fake CLI, synthetic data): the tune, heldout and test
+  phases end to end, the judge-kit round count, the selection rule, the spent
+  set, the frozen bands, the usage pause and what the test run hashes.
+- `test_hybrid.py`: the band numbers, the hybrid order restricted to a sample
+  (property), seed documents out of the linear ranking, the freeze.
 - `test_crossenc.py` (needs torch; a tiny offline BERT): max-window scoring,
   the schedule counts, seeded training, the one-SE rule, and the leakage
   property: training reads text for seed ids only, and before any scored text.

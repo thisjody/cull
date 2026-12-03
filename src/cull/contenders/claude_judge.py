@@ -85,6 +85,12 @@ DEFINITIONS: dict[int, str] = {201: DEFINITION_PREPAY}
 SHARES_WORDS = {
     0: "A document is not responsive merely because it shares words with the request, comes from the same "
     "people, or covers the same period.",
+    # Round 1 (after round 0: recall 0.41, specificity 0.98 on the tuning sample): lean toward responsive
+    # whenever the subject is touched; bare word overlap still isn't enough.
+    1: "A document that touches the subject of the request at all is responsive, even if the subject comes up "
+    "only in passing or in part. When in doubt, rate the likelihood higher: in a review, missing a responsive "
+    "document costs more than reading an extra one. Sharing words with the request, without touching its "
+    "subject, is not enough.",
 }
 
 

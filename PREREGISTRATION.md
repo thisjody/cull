@@ -240,3 +240,13 @@ test run refuses to start without them).
   linear order; outside it, the linear order stands. The hybrid reuses
   Claude-alone's test-sample judgments, so it makes no extra calls; its Claude
   cost is the band's size times Claude's cost per document.
+
+## Readings of H2 and H3 under the paired rule (2026-12-03, before any test-sample result)
+
+- **H2** is read on the paired point differences Claude-alone minus linear: it
+  holds if the difference is largest on 206 and smallest on 202.
+- **H3**, for each hybrid band: "lands within Claude-alone's range" means
+  Claude-alone does not beat the hybrid under the paired rule (Amendment 1 (i))
+  on any of the three requests; the cost condition is the band's share of the
+  collection (5% band 0.050, 10% band 0.100 of Claude-alone's full-lake calls).
+  H3 holds for a band when both hold.

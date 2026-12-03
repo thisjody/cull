@@ -17,7 +17,7 @@ mlflow = pytest.importorskip("mlflow")
 SHAPE = ((100, 40, 1.0, 0.5), (1000, 150, 0.3, 0.1), (10000, 300, 0.2, 0.03), (1000000, 1500, 0.1, 0.01))
 
 
-def _world(tmp_path, seeds_scored: int):
+def _world(tmp_path, seeds_scored: int, extra=()):
     raw = tmp_path / "raw"
     raw.mkdir()
     q = pd.concat([make_qrels(topic=t, seed=i, shape=SHAPE) for i, t in enumerate(D.TOPICS)])
@@ -29,16 +29,16 @@ def _world(tmp_path, seeds_scored: int):
     sc = tmp_path / "scores"
     sc.mkdir()
     rng = np.random.default_rng(0)
-    names = ["bm25", "linear", "dense"] + [f"crossenc-seed{i}" for i in range(seeds_scored)]
+    names = ["bm25", "linear", "dense"] + [f"crossenc-seed{i}" for i in range(seeds_scored)] + list(extra)
     for n in names:
         pd.DataFrame({"topic": judged["topic"], "docid": judged["docid"], "score": rng.random(len(judged)) + judged["label"]}).to_parquet(sc / f"{n}.parquet", index=False)
     return names
 
 
-def _run(tmp_path, monkeypatch, seeds_scored):
+def _run(tmp_path, monkeypatch, seeds_scored, extra=()):
     from cull import cli, track
 
-    names = _world(tmp_path, seeds_scored)
+    names = _world(tmp_path, seeds_scored, extra)
     monkeypatch.setenv("CULL_DATA", str(tmp_path))
     monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path / 'm.db'}")
     monkeypatch.setattr(track, "MLRUNS", tmp_path)
@@ -62,3 +62,18 @@ def test_h1_needs_all_five_seeds(tmp_path, monkeypatch):
 def test_h1_read_with_five_seeds(tmp_path, monkeypatch):
     _, _, out = _run(tmp_path, monkeypatch, 5)
     assert out["verdicts"]["H1"]["seeds"] == 5
+
+
+def test_claude_and_hybrid_rows_are_compared_and_h2_h3_read(tmp_path, monkeypatch):
+    _, run, out = _run(tmp_path, monkeypatch, 5, extra=("claude", "hybrid-5pct", "hybrid-10pct"))
+    for key in ("claude - linear", "claude - bm25", "claude - crossenc-mean", "hybrid-5pct - claude", "hybrid-10pct - claude", "hybrid-5pct - linear"):
+        assert key in out["paired"], key
+    assert "claude" in out["what_if"] and "hybrid-5pct" in out["what_if"]
+    h2 = out["verdicts"]["H2"]
+    assert set(h2["claude_minus_linear"]) == {"206", "201", "202"} or set(h2["claude_minus_linear"]) == {206, 201, 202}
+    assert isinstance(h2["holds"], bool)
+    h3 = out["verdicts"]["H3"]
+    assert set(h3) >= {"hybrid-5pct", "hybrid-10pct"}
+    assert h3["hybrid-5pct"]["cost_share_of_claude_alone"] == pytest.approx(34_280 / 685_592)
+    for k in ("hybrid-5pct", "hybrid-10pct"):
+        assert isinstance(h3[k]["holds"], bool)

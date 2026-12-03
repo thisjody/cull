@@ -101,3 +101,19 @@ def test_test_phase_refused_before_the_heldout_open_then_pauses_at_the_usage_che
     (tmp / "judge" / "hybrid_bands.json").unlink()
     with pytest.raises(SystemExit):  # bands can't be frozen once test judgments exist
         cli.main(["hybrid-freeze"])
+
+
+def test_claude_scores_from_the_test_judgments(world, monkeypatch):
+    tmp, calls = world
+    cli.main(["claude-run", "--phase", "tune", "--round", "0", "--workers", "2"])
+    cli.main(["claude-run", "--phase", "heldout", "--round", "0", "--workers", "2"])
+    cli.main(["hybrid-freeze"])
+    with pytest.raises(SystemExit):  # no test judgments yet
+        cli.main(["claude-scores"])
+    cli.main(["claude-run", "--phase", "test", "--round", "0", "--past-usage-check", "--workers", "2"])
+    cli.main(["claude-scores"])
+    sc = pd.read_parquet(tmp / "scores" / "claude.parquet")
+    assert len(sc) == 60 and set(sc["score"]) <= {20.0, 80.0}
+    res = json.loads((tmp / "results" / "claude.json").read_text())
+    assert set(res["topics"]) == {"206", "201", "202"}
+    assert res["calls"] == 60 and res["prompt_tokens_mean"] > 0

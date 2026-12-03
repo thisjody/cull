@@ -323,7 +323,8 @@ def _load_scores(name: str, samples) -> dict[int, np.ndarray] | None:
 
 
 CROSSENC_SEEDS = tuple(f"crossenc-seed{i}" for i in range(5))
-SINGLE = ("bm25", "dense", "dense-chunked", "linear", *CROSSENC_SEEDS, "crossenc-first")
+HYBRIDS = ("hybrid-5pct", "hybrid-10pct")
+SINGLE = ("bm25", "dense", "dense-chunked", "linear", *CROSSENC_SEEDS, "crossenc-first", "claude", *HYBRIDS)
 PAIRS = (
     ("dense", "bm25", "H4 (pre-registered reading: truncated dense)"),
     ("dense-chunked", "bm25", "H4 (post-hoc: chunked dense)"),
@@ -336,6 +337,11 @@ PAIRS = (
     ("crossenc-mean", "crossenc-first", "chunking, PyTorch"),
     *((s, "linear", "per seed") for s in CROSSENC_SEEDS),
     *((s, "bm25", "per seed") for s in CROSSENC_SEEDS),
+    ("claude", "linear", "H2"),
+    ("claude", "bm25", ""),
+    ("claude", "crossenc-mean", ""),
+    *((h, "claude", "H3") for h in HYBRIDS),
+    *((h, b, "") for h in HYBRIDS for b in ("linear", "bm25", "crossenc-mean")),
 )
 
 
@@ -397,6 +403,22 @@ def cmd_compare(args) -> None:
                 out["verdicts"]["H1"] = {"pytorch_beats_linear_on": w, "holds": len(w) <= 1, "seeds": len(seeds_run)}
             else:  # H1 is pre-registered on the mean of all 5 seeds
                 out["verdicts"]["H1_not_read"] = {"seeds_scored": len(seeds_run), "seeds_required": len(CROSSENC_SEEDS)}
+        # H2 (PREREGISTRATION, reading fixed 2026-12-03 before any test result): Claude's lead over
+        # linear (paired point difference) is largest on 206 and smallest on 202.
+        if "claude - linear" in out["paired"]:
+            d = {t: out["paired"]["claude - linear"]["topics"][t]["diff"] for t in D.TOPICS}
+            out["verdicts"]["H2"] = {"claude_minus_linear": d, "holds": d[206] == max(d.values()) and d[202] == min(d.values())}
+        # H3: a hybrid "lands within Claude-alone's range" when Claude-alone does not beat it under the
+        # paired rule on any request, at 10% or less of Claude-alone's full-lake cost (band size / collection).
+        from cull import hybrid as Hy
+
+        for h in HYBRIDS:
+            key = f"{h} - claude"
+            if key in out["paired"]:
+                v = {t: out["paired"][key]["topics"][t]["verdict"] for t in D.TOPICS}
+                share = Hy.BAND_SIZES[h.split("-", 1)[1]] / D.N_COLLECTION
+                out["verdicts"].setdefault("H3", {})[h] = {"verdict_vs_claude": v, "cost_share_of_claude_alone": share,
+                                                          "holds": all(x != "B" for x in v.values()) and share <= 0.10}
         for key, label in (("dense - bm25", "H4_truncated_preregistered"), ("dense-chunked - bm25", "H4_chunked_posthoc")):
             if key in out["paired"]:
                 w = beats(key)
@@ -936,6 +958,36 @@ def cmd_claude_run(args) -> None:
         raise SystemExit(5)  # errors remain after the retry: rerun, it retries only those
 
 
+def cmd_claude_scores(args) -> None:
+    """Claude-alone's scores (the likelihood) and recall@20k from the test-sample judgments."""
+    from cull.contenders import claude_judge as J
+    from cull.track import scoring_run
+
+    p = _paths()
+    jpath = p["dir"] / "judge" / "test.jsonl"
+    judged = J.load_judgments(jpath)
+    qrels = D.read_qrels(p["qrels"])
+    seed = D.read_seed(p["seed"])
+    samples = _samples(qrels, seed)
+    sc = {}
+    for t in D.TOPICS:
+        keys = [f"{t}:{d}" for d in samples[t].docids]
+        bad = [k for k in keys if k not in judged or judged[k].error is not None]
+        if bad:
+            raise SystemExit(f"topic {t}: {len(bad)} scored documents have no judgment; finish the test run first")
+        sc[t] = np.array([judged[k].likelihood for k in keys], dtype=np.float64)
+    use = J.usage_summary(judged.values())
+    extra = {"calls": use["calls"], "errors": use["errors"], "prompt_tokens_mean": use["prompt_tokens"].get("mean"),
+             "output_tokens_mean": use["output_tokens"].get("mean"), "models": use["models_reported"],
+             "yes_share": float(np.mean([j.responsive for j in judged.values() if j.error is None]))}
+    with scoring_run("claude", {"contender": "claude", "k": K, "score": "likelihood"}, {**_inputs("qrels", "seed"), "test_judgments": jpath}) as log:
+        ests = _estimates(samples, sc)
+        log(ests)
+        log.metrics({k: v for k, v in extra.items() if isinstance(v, (int, float)) and v is not None})
+    _save_scores("claude", samples, sc)
+    _report("claude", ests, extra)
+
+
 def cmd_linear_full(args) -> None:
     """The linear model's scores for all 685,592 documents (per request), for the hybrid's ranking."""
     import pyarrow.parquet as pq
@@ -1048,6 +1100,7 @@ def main(argv: list[str] | None = None) -> None:
     cr.set_defaults(fn=cmd_claude_run)
     for name, fn, h in (
         ("linear-full", cmd_linear_full, "the linear model's scores for the whole collection"),
+        ("claude-scores", cmd_claude_scores, "Claude-alone's scores and recall from the test judgments"),
         ("hybrid-freeze", cmd_hybrid_freeze, "freeze the hybrid's bands before any test judgment"),
         ("hybrid", cmd_hybrid, "the hybrid's recall for each frozen band"),
     ):

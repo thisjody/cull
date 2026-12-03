@@ -213,3 +213,145 @@ def test_pilot_doc_tokens_count_cached_prompt(tmp_path):
 
     out = J.run_pilot(texts, labels, repeats=1, workers=1, runner=runner, log=lambda s: None)
     assert out["doc_tokens"]["mean"] == 1502 - (400 - J.BASELINE_TEXT_TOKENS)
+
+
+# ---------------------------------------------------------------- review fixes (B, K, O, N, G)
+
+
+def test_judge_many_appends_fsyncs_and_resumes(tmp_path):
+    path = tmp_path / "j.jsonl"
+    calls = []
+
+    def runner(argv, stdin, cwd):
+        calls.append(stdin)
+        return fake_reply(result='{"likelihood": 70, "reason": "r"}')
+
+    jobs = [(f"206:d{i}", "SYS", f"doc {i}") for i in range(5)]
+    res, info = J.judge_many(jobs, path, workers=2, runner=runner, max_new=3, log=lambda s: None)
+    assert info["new_calls"] == 3 and len(path.read_text().splitlines()) == 3
+    res, info = J.judge_many(jobs, path, workers=2, runner=runner, log=lambda s: None)
+    assert info["new_calls"] == 2 and len(calls) == 5  # resumed: only the two left
+    assert set(res) == {k for k, _, _ in jobs}
+
+
+def test_one_bad_call_is_recorded_and_skipped_and_retried_on_resume(tmp_path):
+    path = tmp_path / "j.jsonl"
+    state = {"fail": True}
+
+    def runner(argv, stdin, cwd):
+        if "doc 2" in stdin and state["fail"]:
+            raise UnicodeEncodeError("utf-8", "x", 0, 1, "bad")
+        if "doc 3" in stdin:
+            return "[]"  # JSON, but not an object
+        return fake_reply(result='{"likelihood": 10, "reason": "r"}')
+
+    jobs = [(f"206:d{i}", "SYS", f"doc {i}") for i in range(5)]
+    res, _ = J.judge_many(jobs, path, workers=3, runner=runner, log=lambda s: None)
+    assert res["206:d2"].error == "exception:UnicodeEncodeError"
+    assert res["206:d3"].error == "cli_output_not_object"
+    assert sum(r.error is None for r in res.values()) == 3
+    state["fail"] = False
+    res, info = J.judge_many(jobs, path, workers=3, runner=runner, log=lambda s: None)
+    assert info["new_calls"] == 2 and res["206:d2"].error is None
+
+
+def test_load_judgments_skips_a_torn_last_line(tmp_path):
+    path = tmp_path / "j.jsonl"
+    path.write_text(json.dumps({"key": "a", "likelihood": 5.0, "responsive": False}) + "\n" + '{"key": "b", "likel')
+    assert set(J.load_judgments(path)) == {"a"}
+
+
+def test_reported_model_other_than_the_pin_is_an_error():
+    reply = json.loads(fake_reply(result='{"likelihood": 90, "reason": "r"}'))
+    reply["modelUsage"] = {"claude-haiku-4-5": {}}
+    j = J.parse_reply(json.dumps(reply))
+    assert j.error == "model_mismatch" and j.model == "claude-haiku-4-5" and j.likelihood is None
+
+
+def test_thinking_tokens_unknown_when_not_reported():
+    reply = json.loads(fake_reply())
+    del reply["usage"]["output_tokens_details"]
+    j = J.parse_reply(json.dumps(reply))
+    assert j.thinking_tokens is None
+    u = J.usage_summary([j])
+    assert u["thinking_tokens_total"] is None and u["thinking_tokens_reported_by"] == 0
+
+
+def test_pilot_writes_reasons_only_to_the_judgments_file_and_counts_baselines(tmp_path):
+    path = tmp_path / "pilot.jsonl"
+    texts = {f"206:d{i}": f"memo {i}" for i in range(4)}
+    labels = {k: i % 2 == 0 for i, k in enumerate(sorted(texts))}
+
+    def runner(argv, stdin, cwd):
+        if stdin.strip() == "DOCUMENT:\n.":
+            return fake_reply(input_tokens=400)
+        return fake_reply(responsive=True, confidence=60, reason="REASONMARK")
+
+    out = J.run_pilot(texts, labels, repeats=2, workers=2, runner=runner, judgments_path=path, log=lambda s: None)
+    lines = path.read_text().splitlines()
+    assert len(lines) == 2 + 8  # two baselines, then every judgment
+    assert sum("REASONMARK" in ln for ln in lines) == 8
+    assert "REASONMARK" not in json.dumps(out)
+    assert out["baseline_calls"] == 2 and out["baseline_errors"] == 0
+
+
+def test_failed_baseline_is_reported_not_silent(tmp_path):
+    texts = {"206:d0": "memo 0"}
+
+    def runner(argv, stdin, cwd):
+        if stdin.strip() == "DOCUMENT:\n.":
+            raise OSError("boom")
+        return fake_reply()
+
+    out = J.run_pilot(texts, {"206:d0": True}, repeats=1, workers=1, runner=runner, log=lambda s: None)
+    assert out["baseline_errors"] == 2 and out["overhead_tokens"] is None and out["doc_tokens"] == {"n": 0}
+
+
+# ---------------------------------------------------------------- rubric v1
+
+
+def test_rubric_v1_uses_the_complaints_wording_and_asks_for_a_likelihood():
+    r = J.rubric_for_round(0)
+    assert "Volteron Corporation" in r
+    assert J.DEFINITION_DEFENDANT in r
+    assert "In this collection, the Company is Enron Corp." in r
+    assert '"likelihood": 0-100' in r and '"responsive"' not in r
+    assert J.SHARES_WORDS[0] in r
+    with pytest.raises(KeyError):
+        J.rubric_for_round(99)
+
+
+@pytest.mark.parametrize("lk,resp,err", [(50, True, None), (49.5, False, None), (0, False, None), (100, True, None), (101, None, "reply_likelihood_invalid"), ("70", None, "reply_likelihood_invalid"), (True, None, "reply_likelihood_invalid")])
+def test_likelihood_reply(lk, resp, err):
+    j = J.parse_reply(fake_reply(result=json.dumps({"likelihood": lk, "reason": "r"})))
+    assert j.error == err and j.responsive == resp
+    if err is None:
+        assert j.likelihood == float(lk)
+
+
+def test_judge_config_hash_changes_with_the_rubric():
+    from judge_kit.vault import config_hash
+
+    a = J.judge_config(J.rubric_v1("A sentence."), 0)
+    b = J.judge_config(J.rubric_v1("Another sentence."), 1)
+    assert config_hash(a) != config_hash(b)
+    assert a["model"] == "claude-sonnet-5-5" and a["yes_at"] == 50
+
+
+def test_tuning_sample_caps_each_label_per_request_and_is_fixed():
+    labels = _labels(n=500)
+    ids = J.tuning_ids(labels, 150, seed=3)
+    assert ids == J.tuning_ids(labels, 150, seed=3)
+    per = pd.Series([(i.split(":")[0], labels[i]) for i in ids]).value_counts()
+    assert per.max() == 150 and len(per) == 6
+
+
+def test_agreement_by_request_and_selection_key():
+    labels = {"206:a": True, "206:b": False, "201:c": True, "201:d": False}
+    lk = {"206:a": 90, "206:b": 20, "201:c": 30, "201:d": 10}
+    judged = {i: J.Judgment(likelihood=v, responsive=v >= 50) for i, v in lk.items()}
+    a = J.agreement_by_request(judged, labels)
+    assert a["206"]["recall"]["k"] == 1 and a["201"]["recall"]["k"] == 0
+    assert a["206"]["specificity"]["rate"] == 1.0
+    assert a["201"]["auc"] == 1.0  # ranked right, called wrong
+    assert J.selection_key(a) == pytest.approx((1.0 + 0.5) / 2)

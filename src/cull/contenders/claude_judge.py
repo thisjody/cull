@@ -5,30 +5,41 @@ one headless `claude -p` call per document, in a fresh empty directory, with
 judge-kit's lockdown flags (no tools, no MCP servers, no settings, no saved
 session). `--system-prompt` replaces Claude Code's own system prompt with the
 rubric, the request and (for 201) the complaint's definition; the document goes
-on stdin as the user message. The model is pinned by id; effort is "low", the
-lowest the CLI offers, and the thinking tokens each call used are recorded.
+on stdin as the user message. The model is pinned by id, and a reply reporting
+any other model is an error. Effort is "low", the lowest the CLI offers; the
+thinking tokens each call used are recorded when the CLI reports them.
 
-The reply is JSON {"responsive": bool, "confidence": 0-100, "reason": "..."}.
-Anything else is recorded as an error, never guessed. The reason is kept only in
-the private judgments file next to the data: it is never printed, logged or
-committed, because a model can quote a document even when told not to.
+Rubric v1 (Jody, 12/2 evening; round 0 of tuning) uses the complaint's own
+wording and asks for one likelihood, 0-100, that the document is responsive:
+{"likelihood": n, "reason": "..."}. Ranking runs on the likelihood; yes/no for
+the agreement checks is likelihood >= 50. The step-9 pilot used the draft
+(v0) format {"responsive", "confidence"}, which still parses.
 
-Not in this module (decisions still open with Jody): the hybrid's unsure band,
-and any change to the rubric wording.
+A reply holds a JSON object (prose or a code fence around it is tolerated);
+anything else is recorded as an error, never guessed. The reason is kept only in
+the private judgments file next to the data: never printed, logged or committed,
+because a model can quote a document even when told not to.
+
+Judgments are appended to a JSON-lines file and fsynced one by one, so a run
+that stops part-way keeps every finished call and resumes from the file; one bad
+reply or OS error is recorded against its document and the run carries on.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
 import statistics
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
 
 from cull.contenders.linear import LeakageError
 from cull.topics import REQUESTS
@@ -36,9 +47,12 @@ from cull.topics import REQUESTS
 MODEL = "claude-sonnet-5-5"
 EFFORT = "low"
 TIMEOUT_S = 300
+YES_AT = 50  # likelihood >= 50 counts as "responsive" for agreement checks
 
-# The draft rubric (CLAUDE_RUBRIC.md, 2026-12-02), as written; Markdown emphasis removed.
-RUBRIC = (
+# ---------------------------------------------------------------- rubric text
+
+# v0: the draft rubric (CLAUDE_RUBRIC.md, 2026-12-02), used by the step-9 pilot.
+RUBRIC_V0 = (
     'You are a document reviewer in a civil litigation matter. "The Company" is Enron Corp. and its '
     "subsidiaries. Decide whether the document below is responsive to the request.\n\n"
     "A document is responsive if any part of it describes, discusses, refers to, reports on or relates to the "
@@ -49,9 +63,16 @@ RUBRIC = (
     'Answer in JSON: {"responsive": true|false, "confidence": 0-100, "reason": "<one sentence, no quotes from '
     'the document>"}'
 )
+RUBRIC = RUBRIC_V0  # kept for the pilot's record
 
-# TREC 2009 Legal Track, Complaint J, Definitions, paragraph 10 (verbatim; curly quotes as ASCII).
-DEFINITION_PREPAY = (
+# TREC 2009 Legal Track, Complaint J (verbatim; curly quotes as ASCII).
+COMPLAINT_PARTY = 'Volteron Corporation ("Volteron" or the "Company")'
+DEFINITION_DEFENDANT = (  # Definitions, paragraph 8
+    'Solely for the purpose of the TREC 2009 Legal Track, the term "defendant" includes the named company above '
+    "as well as all other companies or persons whose records are found in the TREC Legal Track Enron Test "
+    "Collection."
+)
+DEFINITION_PREPAY = (  # Definitions, paragraph 10
     'Solely for the purpose of the TREC 2009 Legal Track, the term "Prepay Transactions" refers to transactions '
     "in which the Company: (i) delivers (or pays the financial equivalent of) a commodity in the future, in "
     "exchange for a single prepayment from a conduit entity or other counterparty; (ii) repays the prepayment "
@@ -60,13 +81,70 @@ DEFINITION_PREPAY = (
 )
 DEFINITIONS: dict[int, str] = {201: DEFINITION_PREPAY}
 
+# The tuning lever (Jody, 12/2): the "merely shares words" sentence. Round 0 is v1 as written.
+SHARES_WORDS = {
+    0: "A document is not responsive merely because it shares words with the request, comes from the same "
+    "people, or covers the same period.",
+}
+
+
+def rubric_v1(shares_words: str) -> str:
+    return (
+        f"You are a document reviewer in a civil litigation matter against {COMPLAINT_PARTY}. "
+        f"{DEFINITION_DEFENDANT} In this collection, the Company is Enron Corp. and its subsidiaries.\n\n"
+        "Decide how likely it is that the document below is responsive to the request.\n\n"
+        "A document is responsive if any part of it describes, discusses, refers to, reports on or relates to the "
+        "subject of the request, even briefly, even in an attachment or a forwarded message, and even if it is "
+        f"routine. {shares_words}\n\n"
+        "Judge only from the text. Don't guess at what other documents might say.\n\n"
+        'Answer in JSON: {"likelihood": 0-100, "reason": "<one sentence, no quotes from the document>"}, where '
+        "likelihood is how likely it is, from 0 to 100, that the document is responsive."
+    )
+
+
+def rubric_for_round(n: int) -> str:
+    if n not in SHARES_WORDS:
+        raise KeyError(f"no rubric written for round {n}")
+    return rubric_v1(SHARES_WORDS[n])
+
+
+def system_prompt(topic: int, rubric: str = RUBRIC_V0) -> str:
+    s = f"{rubric}\n\nThe request:\n{REQUESTS[topic]}"
+    if topic in DEFINITIONS:
+        s += f"\n\nDefinition (Complaint J, paragraph 10):\n{DEFINITIONS[topic]}"
+    return s
+
+
+def user_prompt(text: str) -> str:
+    return f"DOCUMENT:\n{text}"
+
+
 # judge-kit's ClaudeCodeGrader.LOCKDOWN, pinned here so the argv is fixed even without judge-kit installed.
 LOCKDOWN = ["--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
 
-# The overhead baseline call: a one-character system prompt and a one-character document.
-BASELINE_SYSTEM = "."
-BASELINE_DOC = "."
-BASELINE_TEXT_TOKENS = 5  # "." + "DOCUMENT:\n." as the model counts them, approximately (an error of a few tokens)
+
+def argv(system: str, model: str = MODEL, effort: str = EFFORT) -> list[str]:
+    return ["claude", "-p", "--system-prompt", system, *LOCKDOWN, "--model", model, "--effort", effort, "--output-format", "json"]
+
+
+def judge_config(rubric: str, round_n: int | None = None) -> dict:
+    """Everything that defines the judge, for judge-kit's freeze and for hashing."""
+    return {
+        "model": MODEL,
+        "effort": EFFORT,
+        "route": "claude -p (subscription), --system-prompt replaces Claude Code's prompt",
+        "argv_flags": [*LOCKDOWN, "--model", MODEL, "--effort", EFFORT, "--output-format", "json"],
+        "rubric": rubric,
+        "system_prompts_sha256": {str(t): sha256(system_prompt(t, rubric)) for t in REQUESTS},
+        "yes_at": YES_AT,
+        "doc_cut": "16-window cap, as the cross-encoder",
+        "round": round_n,
+    }
+
+
+def sha256(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
 
 PARAMS = {
     "model": MODEL,
@@ -78,35 +156,18 @@ PARAMS = {
     "doc_cut": "16-window cap, as the cross-encoder",
 }
 
-
-def system_prompt(topic: int) -> str:
-    s = f"{RUBRIC}\n\nThe request:\n{REQUESTS[topic]}"
-    if topic in DEFINITIONS:
-        s += f"\n\nDefinition (Complaint J, paragraph 10):\n{DEFINITIONS[topic]}"
-    return s
-
-
-def user_prompt(text: str) -> str:
-    return f"DOCUMENT:\n{text}"
-
-
-def argv(system: str, model: str = MODEL, effort: str = EFFORT) -> list[str]:
-    return ["claude", "-p", "--system-prompt", system, *LOCKDOWN, "--model", model, "--effort", effort, "--output-format", "json"]
-
-
-def score(responsive: bool, confidence: float) -> float:
-    """Rank key: the model's confidence that the document is responsive."""
-    return float(confidence) if responsive else 100.0 - float(confidence)
+# ---------------------------------------------------------------- one call
 
 
 @dataclass
 class Judgment:
-    responsive: bool | None = None
-    confidence: float | None = None
+    likelihood: float | None = None  # 0-100 that the document is responsive (v1); derived for v0 replies
+    responsive: bool | None = None  # likelihood >= YES_AT (v1), or the v0 reply's own answer
+    confidence: float | None = None  # v0 replies only
     reason: str | None = None  # private: never printed, logged or committed
     input_tokens: int | None = None
     output_tokens: int | None = None
-    thinking_tokens: int | None = None
+    thinking_tokens: int | None = None  # None when the CLI does not report it
     cache_read_tokens: int | None = None
     cache_creation_tokens: int | None = None
     prompt_tokens: int | None = None  # input + cache creation + cache read: the whole prompt the model read
@@ -117,6 +178,11 @@ class Judgment:
     api_error_status: int | None = None
 
 
+def score(responsive: bool, confidence: float) -> float:
+    """v0 rank key: the model's confidence that the document is responsive."""
+    return float(confidence) if responsive else 100.0 - float(confidence)
+
+
 def _kind(text: str) -> str:
     t = text.lower()
     for k in ("rate limit", "usage limit", "overloaded", "429", "529", "timeout", "auth"):
@@ -125,29 +191,41 @@ def _kind(text: str) -> str:
     return "other"
 
 
-def parse_reply(stdout: str) -> Judgment:
+def _num(x) -> float | None:
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 100:
+        return None
+    return float(x)
+
+
+def parse_reply(stdout: str, expected_model: str | None = MODEL) -> Judgment:
     """A `claude -p --output-format json` reply -> Judgment. Errors are categories, never reply text."""
     try:
         d = json.loads(stdout)
     except (json.JSONDecodeError, TypeError):
         return Judgment(error="cli_output_not_json")
-    u = d.get("usage") or {}
-    mu = d.get("modelUsage") or {}
+    if not isinstance(d, dict):
+        return Judgment(error="cli_output_not_object")
+    u = d.get("usage") if isinstance(d.get("usage"), dict) else {}
+    mu = d.get("modelUsage") if isinstance(d.get("modelUsage"), dict) else {}
+    details = u.get("output_tokens_details") if isinstance(u.get("output_tokens_details"), dict) else {}
     j = Judgment(
         input_tokens=u.get("input_tokens"),
         output_tokens=u.get("output_tokens"),
-        thinking_tokens=(u.get("output_tokens_details") or {}).get("thinking_tokens"),
+        thinking_tokens=details.get("thinking_tokens"),
         cache_read_tokens=u.get("cache_read_input_tokens"),
         cache_creation_tokens=u.get("cache_creation_input_tokens"),
         model=",".join(sorted(mu)) or None,
         duration_ms=d.get("duration_ms"),
         api_error_status=d.get("api_error_status"),
     )
-    if j.input_tokens is not None:
+    if isinstance(j.input_tokens, int):
         # The CLI caches the prompt, so input_tokens alone is only the uncached tail.
         j.prompt_tokens = j.input_tokens + (j.cache_read_tokens or 0) + (j.cache_creation_tokens or 0)
     if d.get("is_error") or d.get("subtype") != "success":
         j.error = f"cli_error:{_kind(str(d.get('result', '')) + ' ' + str(d.get('api_error_status', '')))}"
+        return j
+    if expected_model and j.model != expected_model:
+        j.error = "model_mismatch"  # j.model keeps the reported id
         return j
     text = str(d.get("result", ""))
     a, b = text.find("{"), text.rfind("}")
@@ -159,14 +237,24 @@ def parse_reply(stdout: str) -> Judgment:
     except json.JSONDecodeError:
         j.error = "reply_json_unparseable"
         return j
-    r, c = obj.get("responsive"), obj.get("confidence")
-    if not isinstance(r, bool):
-        j.error = "reply_responsive_not_bool"
+    if not isinstance(obj, dict):
+        j.error = "reply_not_object"
         return j
-    if isinstance(c, bool) or not isinstance(c, (int, float)) or not 0 <= c <= 100:
-        j.error = "reply_confidence_invalid"
-        return j
-    j.responsive, j.confidence = r, float(c)
+    if "likelihood" in obj:
+        lk = _num(obj["likelihood"])
+        if lk is None:
+            j.error = "reply_likelihood_invalid"
+            return j
+        j.likelihood, j.responsive = lk, lk >= YES_AT
+    else:
+        r, c = obj.get("responsive"), _num(obj.get("confidence"))
+        if not isinstance(r, bool):
+            j.error = "reply_responsive_not_bool"
+            return j
+        if c is None:
+            j.error = "reply_confidence_invalid"
+            return j
+        j.responsive, j.confidence, j.likelihood = r, c, score(r, c)
     reason = obj.get("reason")
     j.reason = reason if isinstance(reason, str) else None
     return j
@@ -193,16 +281,87 @@ def subprocess_runner(argv_: list[str], stdin: str, cwd: str) -> str:
     return r.stdout
 
 
-def judge_one(system: str, text: str, runner: Runner | None = None) -> Judgment:
+def judge_one(system: str, text: str, runner: Runner | None = None, expected_model: str | None = MODEL) -> Judgment:
+    """One call. Never raises: a failure is recorded as an error category."""
     runner = runner or subprocess_runner
     t0 = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="cull-judge-") as cwd:
-        try:
-            j = parse_reply(runner(argv(system), user_prompt(text), cwd))
-        except RunnerError as e:
-            j = Judgment(error=f"runner:{e.kind}")
+    try:
+        with tempfile.TemporaryDirectory(prefix="cull-judge-") as cwd:
+            j = parse_reply(runner(argv(system), user_prompt(text), cwd), expected_model)
+    except RunnerError as e:
+        j = Judgment(error=f"runner:{e.kind}")
+    except Exception as e:  # noqa: BLE001 - one bad call must not end the run
+        j = Judgment(error=f"exception:{type(e).__name__}")
     j.wall_s = time.monotonic() - t0
     return j
+
+
+# ---------------------------------------------------------------- many calls, incremental and resumable
+
+_FIELDS = {f.name for f in fields(Judgment)}
+
+
+def load_judgments(path) -> dict[str, Judgment]:
+    """The latest record per key in a judgments file (a torn last line is skipped)."""
+    out: dict[str, Judgment] = {}
+    p = Path(path)
+    if not p.exists():
+        return out
+    for line in p.read_text().splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        out[rec["key"]] = Judgment(**{k: v for k, v in rec.items() if k in _FIELDS})
+    return out
+
+
+def judge_many(
+    jobs: Sequence[tuple[str, str, str]],
+    path=None,
+    workers: int = 4,
+    runner: Runner | None = None,
+    expected_model: str | None = MODEL,
+    log: Callable[[str], None] = print,
+    max_new: int | None = None,
+) -> tuple[dict[str, Judgment], dict]:
+    """Judge (key, system, text) jobs, `workers` at a time.
+
+    With `path`, every judgment is appended and fsynced as it lands, and keys that
+    already have an error-free judgment there are skipped, so a rerun resumes.
+    Keys whose last judgment was an error are tried again. `max_new` caps the calls
+    made by this invocation. Returns ({key: judgment}, {"new_calls", "wall_s"}).
+    """
+    done = load_judgments(path) if path is not None else {}
+    todo = [j for j in jobs if j[0] not in done or done[j[0]].error is not None]
+    if max_new is not None:
+        todo = todo[:max_new]
+    lock = threading.Lock()
+    fh = open(path, "a") if path is not None else None  # noqa: SIM115
+    results = {k: v for k, v in done.items()}
+    t0 = time.monotonic()
+    count = {"n": 0}
+
+    def work(job):
+        key, system, text = job
+        j = judge_one(system, text, runner, expected_model)
+        with lock:
+            results[key] = j
+            count["n"] += 1
+            if fh is not None:
+                fh.write(json.dumps({"key": key, **asdict(j)}) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            if count["n"] % 100 == 0:
+                log(f"judged {count['n']} of {len(todo)}")
+
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            list(ex.map(work, todo))
+    finally:
+        if fh is not None:
+            fh.close()
+    return results, {"new_calls": len(todo), "wall_s": time.monotonic() - t0}
 
 
 def cut_at_cap(tokenizer, texts: Sequence[str], length: int, max_windows: int | None = None) -> list[str]:
@@ -214,13 +373,13 @@ def cut_at_cap(tokenizer, texts: Sequence[str], length: int, max_windows: int | 
     return [t[: chunking.MAX_CHARS][: d.spans[-1][1]] for t, d in zip(texts, docs, strict=True)]
 
 
-# ---------------------------------------------------------------- the pilot (plan step 9)
+# ---------------------------------------------------------------- sampling
 
 
 def check_pilot(ids: Iterable[str], heldout: set[str] | frozenset[str]) -> None:
     both = set(ids) & set(heldout)
     if both:
-        raise LeakageError(f"{len(both)} pilot ids are in the sealed held-out split")
+        raise LeakageError(f"{len(both)} ids are in the sealed held-out split")
 
 
 def pilot_ids(tune: Mapping[str, bool], n: int, seed: int) -> list[str]:
@@ -240,6 +399,24 @@ def pilot_ids(tune: Mapping[str, bool], n: int, seed: int) -> list[str]:
     return sorted(out)
 
 
+def tuning_ids(tune: Mapping[str, bool], per_label: int, seed: int) -> list[str]:
+    """The fixed tuning sample: per request, up to `per_label` relevant and `per_label` not-relevant
+    tune-split ids, seeded. The same sample is judged in every round."""
+    rng = random.Random(seed)
+    groups: dict[tuple[str, bool], list[str]] = {}
+    for i in sorted(tune):
+        groups.setdefault((i.split(":", 1)[0], bool(tune[i])), []).append(i)
+    out: list[str] = []
+    for g in sorted(groups):
+        ids = list(groups[g])
+        rng.shuffle(ids)
+        out.extend(ids[:per_label])
+    return sorted(out)
+
+
+# ---------------------------------------------------------------- scoring a set of judgments
+
+
 def _rate(k: int, n: int) -> dict:
     from judge_kit.agreement import wilson
 
@@ -255,6 +432,77 @@ def _stats(xs: list[float]) -> dict:
     return {"n": len(xs), "mean": statistics.fmean(xs), "p50": q(0.5), "p95": q(0.95), "max": xs[-1], "min": xs[0], "sum": sum(xs)}
 
 
+def _auc(pos: list[float], neg: list[float]) -> float | None:
+    if not pos or not neg:
+        return None
+    wins = sum((p > n) + 0.5 * (p == n) for p in pos for n in neg)
+    return wins / (len(pos) * len(neg))
+
+
+def agreement_by_request(judged: Mapping[str, Judgment], labels: Mapping[str, bool]) -> dict:
+    """Per request and pooled: agreement, recall (relevant caught), specificity (irrelevant
+    rejected), each with a Wilson interval; the likelihood ranking's AUC; Cohen's kappa
+    with judge-kit's bootstrap interval. Items without an error-free judgment are counted
+    as missing, never scored."""
+    from judge_kit.agreement import agreement
+
+    out = {}
+    topics = sorted({i.split(":", 1)[0] for i in labels})
+    for scope in [*topics, "all"]:
+        ids = [i for i in labels if scope == "all" or i.startswith(scope + ":")]
+        good = [i for i in ids if i in judged and judged[i].error is None]
+        tp = sum(judged[i].responsive and labels[i] for i in good)
+        tn = sum((not judged[i].responsive) and (not labels[i]) for i in good)
+        fp = sum(judged[i].responsive and not labels[i] for i in good)
+        fn = sum((not judged[i].responsive) and labels[i] for i in good)
+        rep = agreement({i: bool(judged[i].responsive) for i in good}, {i: labels[i] for i in good})
+        rec, spec = _rate(tp, tp + fn), _rate(tn, tn + fp)
+        out[scope] = {
+            "items": len(ids), "missing": len(ids) - len(good), "tp": tp, "tn": tn, "fp": fp, "fn": fn,
+            "agreement": _rate(tp + tn, len(good)), "recall": rec, "specificity": spec,
+            "balanced_accuracy": ((rec["rate"] + spec["rate"]) / 2) if rec["n"] and spec["n"] else None,
+            "kappa": rep.kappa, "kappa_ci": list(rep.kappa_ci),
+            "auc": _auc([judged[i].likelihood for i in good if labels[i]], [judged[i].likelihood for i in good if not labels[i]]),
+        }
+    return out
+
+
+def usage_summary(judged: Iterable[Judgment]) -> dict:
+    js = list(judged)
+    ok = [j for j in js if j.error is None]
+    errors: dict[str, int] = {}
+    for j in js:
+        if j.error:
+            errors[j.error] = errors.get(j.error, 0) + 1
+    known = [j.thinking_tokens for j in ok if j.thinking_tokens is not None]
+    return {
+        "calls": len(js), "errors": sum(errors.values()), "error_kinds": errors,
+        "api_error_statuses": sorted({j.api_error_status for j in js if j.api_error_status}),
+        "wall_s_per_call": _stats([j.wall_s for j in js]),
+        "prompt_tokens": _stats([j.prompt_tokens for j in ok]),
+        "output_tokens": _stats([j.output_tokens for j in ok]),
+        "thinking_tokens_total": sum(known) if known else None,
+        "thinking_tokens_reported_by": len(known),
+        "models_reported": sorted({j.model for j in js if j.model}),
+    }
+
+
+def selection_key(summary: Mapping) -> float:
+    """The rule that picks the final tuning round, fixed before round 0 ran: the mean over
+    requests of each request's balanced accuracy, (recall + specificity) / 2, on the
+    tuning sample. Ties go to the earlier round."""
+    vals = [v["balanced_accuracy"] for k, v in summary.items() if k != "all" and v["balanced_accuracy"] is not None]
+    return statistics.fmean(vals) if vals else float("-inf")
+
+
+# ---------------------------------------------------------------- the pilot (plan step 9)
+
+# The overhead baseline call: a one-character system prompt and a one-character document.
+BASELINE_SYSTEM = "."
+BASELINE_DOC = "."
+BASELINE_TEXT_TOKENS = 5  # "." + "DOCUMENT:\n." as the model counts them, approximately (an error of a few tokens)
+
+
 def run_pilot(
     texts: Mapping[str, str],
     labels: Mapping[str, bool],
@@ -263,39 +511,26 @@ def run_pilot(
     runner: Runner | None = None,
     judgments_path=None,
     log: Callable[[str], None] = print,
+    rubric: str = RUBRIC_V0,
 ) -> dict:
     """Judge every text `repeats` times, `workers` at a time. Returns counts and numbers only.
 
-    `judgments_path` (optional) receives the full judgments, reasons included, as
-    JSON lines; it belongs next to the data, never in logs or the repo.
+    `judgments_path` (optional) receives every judgment, baselines included, reasons
+    included, as JSON lines; it belongs next to the data, never in logs or the repo.
     """
-    base = [judge_one(BASELINE_SYSTEM, BASELINE_DOC, runner) for _ in range(2)]
-    base_in = [b.prompt_tokens for b in base if b.prompt_tokens is not None]
+    jobs = [(f"baseline:{k}", BASELINE_SYSTEM, BASELINE_DOC) for k in (1, 2)]
+    jobs += [(f"run{r}:{i}", system_prompt(int(i.split(":", 1)[0]), rubric), texts[i]) for r in range(1, repeats + 1) for i in sorted(texts)]
+    # The baselines are not judgments of a document: no model check on them beyond the CLI's own.
+    base_res, _ = judge_many(jobs[:2], judgments_path, 1, runner, expected_model=None, log=log)
+    res, info = judge_many(jobs[2:], judgments_path, workers, runner, log=log)
+    log(f"pilot: {info['new_calls']} calls in {info['wall_s']:.0f}s")
+    base = [base_res[k] for k in ("baseline:1", "baseline:2")]
+    base_in = [b.prompt_tokens for b in base if b.prompt_tokens is not None and b.error is None]
     overhead = (min(base_in) - BASELINE_TEXT_TOKENS) if base_in else None
 
-    jobs = [(r, i) for r in range(1, repeats + 1) for i in sorted(texts)]
-    t0 = time.monotonic()
-
-    def work(job):
-        r, i = job
-        return job, judge_one(system_prompt(int(i.split(":", 1)[0])), texts[i], runner)
-
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        results = list(ex.map(work, jobs))
-    total_wall = time.monotonic() - t0
-    log(f"pilot: {len(results)} calls in {total_wall:.0f}s")
-
-    if judgments_path is not None:
-        with open(judgments_path, "w") as f:
-            for (r, i), j in results:
-                f.write(json.dumps({"id": i, "run": r, **asdict(j)}) + "\n")
-
-    by = {(r, i): j for (r, i), j in results}
-    ok = [j for _, j in results if j.error is None]
-    errors: dict[str, int] = {}
-    for _, j in results:
-        if j.error:
-            errors[j.error] = errors.get(j.error, 0) + 1
+    by = {(r, i): res[f"run{r}:{i}"] for r in range(1, repeats + 1) for i in texts}
+    ok = [j for j in by.values() if j.error is None]
+    use = usage_summary(by.values())
     same = [i for i in texts if all(by[(r, i)].error is None for r in range(1, repeats + 1))]
     self_k = sum(len({by[(r, i)].responsive for r in range(1, repeats + 1)}) == 1 for i in same)
     lab = {}
@@ -313,34 +548,23 @@ def run_pilot(
         per_topic[t] = {"docs": len(ids), "relevant": sum(labels[i] for i in ids),
                         "run1_agree": sum(by[(1, i)].error is None and by[(1, i)].responsive == labels[i] for i in ids)}
     doc_tokens = [j.prompt_tokens - overhead for j in ok if j.prompt_tokens is not None and overhead is not None]
-    conf_ok = [j.confidence for j in ok]
     quoted = sum(1 for j in ok if j.reason and ('"' in j.reason or "“" in j.reason))
     return {
         "docs": len(texts),
         "repeats": repeats,
         "workers": workers,
-        "calls": len(results),
-        "errors": sum(errors.values()),
-        "error_kinds": errors,
-        "api_error_statuses": sorted({j.api_error_status for _, j in results if j.api_error_status}),
-        "wall_s_per_call": _stats([j.wall_s for _, j in results]),
-        "cli_duration_ms": _stats([j.duration_ms for _, j in results]),
-        "total_wall_s": total_wall,
-        "input_tokens_uncached": _stats([j.input_tokens for j in ok]),
-        "prompt_tokens": _stats([j.prompt_tokens for j in ok]),
-        "cache_creation_tokens_total": sum(j.cache_creation_tokens or 0 for j in ok),
-        "output_tokens": _stats([j.output_tokens for j in ok]),
-        "thinking_tokens_total": sum(j.thinking_tokens or 0 for j in ok),
-        "cache_read_tokens_total": sum(j.cache_read_tokens or 0 for j in ok),
-        "models_reported": sorted({j.model for j in ok if j.model}),
-        "baseline_input_tokens": base_in,
+        **use,
+        "total_wall_s": info["wall_s"],
+        "baseline_calls": len(base),
+        "baseline_errors": sum(b.error is not None for b in base),
+        "baseline_prompt_tokens": base_in,
         "overhead_tokens": overhead,
         "token_method": "prompt tokens (input + cache creation + cache read) minus a measured overhead baseline call (no API key for count_tokens)",
         "doc_tokens": _stats(doc_tokens),
         "self_agreement": _rate(self_k, len(same)),
         "label_agreement": lab,
         "per_topic": per_topic,
-        "confidence": _stats(conf_ok),
+        "likelihood": _stats([j.likelihood for j in ok]),
         "responsive_share_run1": _rate(sum(by[(1, i)].responsive is True for i in texts), sum(by[(1, i)].error is None for i in texts)),
         "replies_with_quote_marks": quoted,
     }
@@ -350,9 +574,11 @@ def projection(summary: dict, workers: int, full_calls: int = 12_800, lake: int 
     """Wall clock for the full subscription run, and the full-lake API-equivalent cost at Sonnet 5.5 prices.
 
     Only rubric + request + document tokens count (the CLI's overhead is subtracted).
+    The pilot documents are seed documents, which run longer than the collection's,
+    so the full-lake figure is a ceiling, not a lake-weighted estimate.
     """
     per_call = summary["wall_s_per_call"].get("mean")
-    throughput = summary["calls"] / summary["total_wall_s"] if summary["total_wall_s"] else None
+    throughput = summary["calls"] / summary["total_wall_s"] if summary.get("total_wall_s") else None
     din = summary["doc_tokens"].get("mean")
     dout = summary["output_tokens"].get("mean")
     out = {
@@ -366,10 +592,10 @@ def projection(summary: dict, workers: int, full_calls: int = 12_800, lake: int 
             tokens_in_per_doc=din,
             tokens_out_per_doc=dout,
             usd_per_doc_list=per_doc_list,
-            full_lake_usd_list_per_request=per_doc_list * lake,
-            full_lake_usd_batch_per_request=per_doc_list * lake / 2,
-            full_lake_usd_list_all_requests=per_doc_list * lake * requests,
-            full_lake_usd_batch_all_requests=per_doc_list * lake * requests / 2,
+            full_lake_usd_list_per_request_ceiling=per_doc_list * lake,
+            full_lake_usd_batch_per_request_ceiling=per_doc_list * lake / 2,
+            full_lake_usd_list_all_requests_ceiling=per_doc_list * lake * requests,
+            full_lake_usd_batch_all_requests_ceiling=per_doc_list * lake * requests / 2,
             prices="Sonnet 5.5 list $2/$10 per M in/out; batch $1/$5",
         )
     return out

@@ -693,8 +693,10 @@ def cmd_crossenc_time(args) -> None:
 def _seal_vaults(seed_df: pd.DataFrame, root: Path) -> dict:
     """judge-kit: per request, split the 0/1 seed documents into tune and held-out
     (40% held out, seed 1, stratified by label) and seal the held-out ids by hash
-    before any prompt runs. Re-running checks the sealed split instead of resealing."""
+    before any prompt runs. Re-running checks the sealed split (held-out ids, and the
+    tune ids and labels) instead of resealing; any other vault error stops the run."""
     from judge_kit import Vault, split
+    from judge_kit.vault import VaultError, content_hash
 
     out = {}
     for t in D.TOPICS:
@@ -704,28 +706,63 @@ def _seal_vaults(seed_df: pd.DataFrame, root: Path) -> dict:
         v = Vault(root / f"vault-{t}")
         try:
             g = v.current()
-            if g.manifest_hash != sp.manifest_hash():
-                raise SystemExit(f"vault-{t}: the sealed held-out set is not this split")
-        except Exception as e:  # nothing sealed yet
-            if isinstance(e, SystemExit):
+        except VaultError as e:
+            if "nothing sealed yet" not in str(e):
                 raise
             v.seal(sp, labels)
             g = v.current()
+        tune_now = {i: labels[i] for i in sp.tune}
+        if g.manifest_hash != sp.manifest_hash() or content_hash(v.tune_set()) != content_hash(tune_now):
+            raise SystemExit(f"vault-{t}: the sealed split is not this split")
         out[t] = {"vault": v, "manifest_hash": g.manifest_hash, "tune": v.tune_set(), "heldout": set(v.heldout_ids())}
+    return out
+
+
+def _claude_texts(ids: list[str]) -> tuple[dict[str, str], str]:
+    """Each "<topic>:<docid>" id's text, cut at the cross-encoder's 16-window cap for its request.
+    Refuses ids the corpus does not hold (they would be judged as empty documents)."""
+    from cull import chunking
+    from cull.contenders import claude_judge as J
+    from cull.contenders import crossenc
+    from cull.corpus_access import text_getter
+    from cull.topics import REQUESTS
+
+    _, tok_rev, tok = crossenc.load()
+    get = text_getter(_paths()["corpus"], [i.split(":", 1)[1] for i in ids])
+    missing = [i for i in ids if i.split(":", 1)[1] not in get.known]
+    if missing:
+        raise SystemExit(f"{len(missing)} ids are not in the corpus")
+    texts = {}
+    for t in D.TOPICS:
+        tid = [i for i in ids if i.startswith(f"{t}:")]
+        if not tid:
+            continue
+        qlen = len(tok(REQUESTS[t], add_special_tokens=False)["input_ids"])
+        texts.update(zip(tid, J.cut_at_cap(tok, get([i.split(":", 1)[1] for i in tid]), chunking.doc_tokens_per_window(qlen)), strict=True))
+    return texts, tok_rev
+
+
+def _claude_cli_version() -> str:
+    import subprocess
+
+    return subprocess.run([os.environ.get("CULL_CLAUDE_BIN", "claude"), "--version"], capture_output=True, text=True).stdout.strip()
+
+
+def _numbers(d: dict, prefix: str = "") -> dict[str, float]:
+    """Flatten nested numbers for MLflow, skipping None (a missing value is not a zero)."""
+    out = {}
+    for k, v in d.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            out.update(_numbers(v, key + "."))
+        elif isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+            out[key] = float(v)
     return out
 
 
 def cmd_claude_pilot(args) -> None:
     """Plan step 9: Claude on 50 tune-split seed documents, each judged twice. Counts only."""
-    import hashlib
-    import subprocess
-
-    from cull import chunking
-    from cull.topics import REQUESTS
-
     from cull.contenders import claude_judge as J
-    from cull.contenders import crossenc
-    from cull.corpus_access import text_getter
     from cull.track import scoring_run, sha256_file
 
     p = _paths()
@@ -737,43 +774,227 @@ def cmd_claude_pilot(args) -> None:
     heldout = set().union(*(vaults[t]["heldout"] for t in D.TOPICS))
     ids = J.pilot_ids(tune, args.n, seed=args.seed)
     J.check_pilot(ids, heldout)
-
-    _, tok_rev, tok = crossenc.load()
-    get = text_getter(p["corpus"], [i.split(":", 1)[1] for i in ids])
-    texts = {}
-    for t in D.TOPICS:
-        tid = [i for i in ids if i.startswith(f"{t}:")]
-        qlen = len(tok(REQUESTS[t], add_special_tokens=False)["input_ids"])
-        cut = J.cut_at_cap(tok, get([i.split(":", 1)[1] for i in tid]), chunking.doc_tokens_per_window(qlen))
-        texts.update(zip(tid, cut, strict=True))
+    texts, tok_rev = _claude_texts(ids)
     labels = {i: tune[i] for i in ids}
-    cli_version = subprocess.run([os.environ.get("CULL_CLAUDE_BIN", "claude"), "--version"], capture_output=True, text=True).stdout.strip()
     params = {"contender": "claude-pilot", **J.PARAMS, "n_docs": len(ids), "repeats": args.repeats, "workers": args.workers,
-              "pilot_seed": args.seed, "split": "judge-kit split(heldout_frac=0.4, seed=1) per request", "claude_cli": cli_version,
-              "window_tokenizer_revision": tok_rev, "rubric_sha256": hashlib.sha256(J.RUBRIC.encode()).hexdigest()}
+              "pilot_seed": args.seed, "split": "judge-kit split(heldout_frac=0.4, seed=1) per request", "claude_cli": _claude_cli_version(),
+              "window_tokenizer_revision": tok_rev, "rubric_sha256": J.sha256(J.RUBRIC_V0)}
+    jpath = jroot / "pilot_judgments.jsonl"
     with scoring_run("claude-pilot", params, _inputs("seed", "corpus")) as log:
         import mlflow
 
         for t in D.TOPICS:
             mlflow.set_tag(f"vault_manifest.{t}", vaults[t]["manifest_hash"])
-            mlflow.set_tag(f"system_prompt_sha256.{t}", hashlib.sha256(J.system_prompt(t).encode()).hexdigest())
-        summary = J.run_pilot(texts, labels, repeats=args.repeats, workers=args.workers, judgments_path=jroot / "pilot_judgments.jsonl")
+            mlflow.set_tag(f"system_prompt_sha256.{t}", J.sha256(J.system_prompt(t, J.RUBRIC_V0)))
+        summary = J.run_pilot(texts, labels, repeats=args.repeats, workers=args.workers, judgments_path=jpath)
         proj = J.projection(summary, args.workers)
         mlflow.log_dict({"pilot_ids": ids, "sealed_heldout_counts": {t: len(vaults[t]["heldout"]) for t in D.TOPICS}}, "claude_pilot_ids.json")
         mlflow.log_dict({"summary": summary, "projection": proj}, "claude_pilot_summary.json")
-        flat = {
-            "calls": summary["calls"], "errors": summary["errors"], "total_wall_s": summary["total_wall_s"],
-            "wall_s_per_call_mean": summary["wall_s_per_call"].get("mean", 0), "wall_s_per_call_p95": summary["wall_s_per_call"].get("p95", 0),
-            "prompt_tokens_mean": summary["prompt_tokens"].get("mean", 0), "output_tokens_mean": summary["output_tokens"].get("mean", 0),
-            "doc_tokens_mean": summary["doc_tokens"].get("mean", 0), "overhead_tokens": summary["overhead_tokens"] or 0,
-            "thinking_tokens_total": summary["thinking_tokens_total"], "self_agreement": summary["self_agreement"]["rate"] or 0,
-            **{f"label_agreement.{r}": v["rate"] or 0 for r, v in summary["label_agreement"].items()},
-            **{f"projection.{k}": v for k, v in proj.items() if isinstance(v, (int, float)) and v is not None},
-        }
-        log.metrics(flat)
-    _write_json(p["results"] / "claude_pilot.json", {"params": params, "summary": summary, "projection": proj,
-                                                      "judgments_sha256": sha256_file(jroot / "pilot_judgments.jsonl")})
+        mlflow.set_tag("sha256.judgments", sha256_file(jpath))
+        log.metrics(_numbers({"summary": {k: v for k, v in summary.items() if k != "per_topic"}, "projection": proj}))
+    _write_json(p["results"] / "claude_pilot.json", {"params": params, "summary": summary, "projection": proj, "judgments_sha256": sha256_file(jpath)})
     print(json.dumps({"summary": summary, "projection": proj}, indent=2, default=float))
+
+
+TUNE_PER_LABEL = 150
+TUNE_SAMPLE_SEED = 20261203
+TEST_USAGE_CHECK_CALLS = 1000
+
+
+def cmd_claude_run(args) -> None:
+    """Claude through judge-kit's procedure, one phase per invocation; every phase resumes from its
+    judgments file. tune: the fixed tuning sample with round N's rubric (rounds 1-3 are recorded
+    as judge-kit tuning rounds). heldout: freeze round N's rubric, judge every held-out id, open
+    the sealed set once and score it. test: the scored test sample (needs every vault opened for
+    the same frozen config and the hybrid bands frozen), in chunks, pausing at a usage check."""
+    from cull import hybrid
+    from cull.contenders import claude_judge as J
+    from cull.track import scoring_run, sha256_file
+
+    p = _paths()
+    seed = D.read_seed(p["seed"])
+    jroot = p["dir"] / "judge"
+    jroot.mkdir(parents=True, exist_ok=True)
+    vaults = _seal_vaults(seed, jroot)
+    tune = {i: lab for t in D.TOPICS for i, lab in vaults[t]["tune"].items()}
+    heldout = set().union(*(vaults[t]["heldout"] for t in D.TOPICS))
+    rubric = J.rubric_for_round(args.round)
+    cfg = J.judge_config(rubric, args.round)
+    from judge_kit.vault import config_hash
+
+    ch = config_hash(cfg)
+    systems = {t: J.system_prompt(t, rubric) for t in D.TOPICS}
+
+    if args.phase == "tune":
+        ids = J.tuning_ids(tune, TUNE_PER_LABEL, TUNE_SAMPLE_SEED)
+        J.check_pilot(ids, heldout)
+        labels = {i: tune[i] for i in ids}
+        if args.round >= 1:
+            for t in D.TOPICS:
+                v = vaults[t]["vault"]
+                recorded = [e for e in v.events() if e.get("event") == "tune" and e.get("config_hash") == ch]
+                if not recorded:
+                    v.record_tune(cfg, note=f"round {args.round}: the 'merely shares words' sentence")
+        jpath = jroot / f"tune_r{args.round}.jsonl"
+    elif args.phase == "heldout":
+        lpath = jroot / f"heldout_labels_r{args.round}.json"
+        for t in D.TOPICS:
+            g = vaults[t]["vault"].current()
+            if g.state == "spent" and not (lpath.exists() and g.config_hash == ch):
+                raise SystemExit(f"vault-{t}: the held-out set is already spent")
+            if g.state == "frozen" and g.config_hash != ch:
+                raise SystemExit(f"vault-{t}: frozen for a different config")
+            if g.state == "sealed":
+                vaults[t]["vault"].freeze(cfg)
+        ids = sorted(heldout)
+        labels = None
+        jpath = jroot / f"heldout_r{args.round}.jsonl"
+    else:  # test
+        for t in D.TOPICS:
+            g = vaults[t]["vault"].current()
+            if g.state != "spent" or g.config_hash != ch:
+                raise SystemExit(f"vault-{t}: the test sample opens only after the held-out set was opened for this config")
+        try:
+            hybrid.check_frozen(jroot / "hybrid_bands.json")
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from None
+        qrels = D.read_qrels(p["qrels"])
+        samples = _samples(qrels, seed)
+        ids = [f"{t}:{d}" for t in D.TOPICS for d in samples[t].docids]
+        if set(ids) & set(i for t in D.TOPICS for i in vaults[t]["tune"]) | (set(ids) & heldout):
+            raise SystemExit("a seed document is in the test sample")
+        labels = None
+        jpath = jroot / "test.jsonl"
+
+    texts, tok_rev = _claude_texts(ids)
+    jobs = [(i, systems[int(i.split(":", 1)[0])], texts[i]) for i in ids]
+    max_new = None
+    if args.phase == "test" and not args.past_usage_check:
+        already = len(J.load_judgments(jpath))
+        max_new = max(0, TEST_USAGE_CHECK_CALLS - already)
+    params = {"contender": f"claude-{args.phase}", **J.PARAMS, "round": args.round, "config_hash": ch, "workers": args.workers,
+              "claude_cli": _claude_cli_version(), "window_tokenizer_revision": tok_rev, "rubric_sha256": J.sha256(rubric),
+              "tune_per_label": TUNE_PER_LABEL, "tune_sample_seed": TUNE_SAMPLE_SEED, "items": len(ids)}
+    with scoring_run(f"claude-{args.phase}-r{args.round}", params, _inputs("seed", "corpus")) as log:
+        import mlflow
+
+        for t in D.TOPICS:
+            mlflow.set_tag(f"vault_manifest.{t}", vaults[t]["manifest_hash"])
+            mlflow.set_tag(f"system_prompt_sha256.{t}", J.sha256(systems[t]))
+        res, info = J.judge_many(jobs, jpath, args.workers, max_new=max_new)
+        # One retry pass for calls that ended in an error.
+        if max_new is None and any(res[i].error for i in ids if i in res):
+            res, info2 = J.judge_many(jobs, jpath, args.workers)
+            info["new_calls"] += info2["new_calls"]
+        judged = {i: res[i] for i in ids if i in res}
+        use = J.usage_summary(judged.values())
+        out = {"phase": args.phase, "round": args.round, "config_hash": ch, "rubric_sha256": J.sha256(rubric),
+               "items": len(ids), "judged": len(judged), "new_calls": info["new_calls"], "wall_s": info["wall_s"], "usage": use}
+        if args.phase == "heldout":
+            missing = [i for i in ids if i not in judged or judged[i].error]
+            if missing:
+                raise SystemExit(f"{len(missing)} held-out items have no judgment; rerun before opening")
+            # judge-kit hands the labels out once, when the set opens: keep them (labels only).
+            labels = json.loads(lpath.read_text()) if lpath.exists() else {}
+            for t in D.TOPICS:
+                if vaults[t]["vault"].current().state != "spent":
+                    labels.update(vaults[t]["vault"].open(cfg))
+                    lpath.write_text(json.dumps(labels))
+            if set(labels) != set(ids):
+                raise SystemExit("held-out labels do not cover the held-out ids")
+        if labels is not None:
+            out["agreement"] = J.agreement_by_request(judged, labels)
+            out["selection_key"] = J.selection_key(out["agreement"])
+        if args.phase == "test" and len(J.load_judgments(jpath)) < len(ids) and not args.past_usage_check:
+            print("== usage-check", flush=True)
+            out["paused_at_usage_check"] = True
+        mlflow.set_tag("sha256.judgments", sha256_file(jpath))
+        mlflow.log_dict({"ids_count": len(ids), "per_request": {str(t): sum(i.startswith(f"{t}:") for i in ids) for t in D.TOPICS}}, "items.json")
+        log.metrics(_numbers(out))
+    name = f"claude_{args.phase}_r{args.round}.json" if args.phase != "test" else "claude_test.json"
+    _write_json(p["results"] / name, out)
+    print(json.dumps(out, indent=2, default=float))
+    if out.get("paused_at_usage_check"):
+        raise SystemExit(3)  # stage.sh logs "exit 3", not "done": resume with --past-usage-check
+
+
+def cmd_linear_full(args) -> None:
+    """The linear model's scores for all 685,592 documents (per request), for the hybrid's ranking."""
+    import pyarrow.parquet as pq
+
+    from cull.contenders import linear
+    from cull.corpus_access import text_getter
+    from cull.track import scoring_run
+
+    p = _paths()
+    seed = D.read_seed(p["seed"])
+    params = {"contender": "linear-full", **linear.PARAMS}
+    rows = []
+    with scoring_run("linear-full", params, _inputs("seed", "corpus")) as log:
+        for t in D.TOPICS:
+            ts = D.training_set(seed, t)
+            get = text_getter(p["corpus"], ts.docids)
+            keep = [i for i, d in enumerate(ts.docids) if d in get.known]
+            model = linear.fit([ts.docids[i] for i in keep], [ts.labels[i] for i in keep], get, D.seed_ids(seed, t))
+            for b in pq.ParquetFile(p["corpus"]).iter_batches(batch_size=20_000, columns=["docid", "text"]):
+                ids = b.column(0).to_pylist()
+                texts = [x[: linear.MAX_CHARS] for x in b.column(1).to_pylist()]
+                rows.append(pd.DataFrame({"topic": t, "docid": ids, "score": model.predict_proba(texts)[:, 1]}))
+            log.metrics({f"docs.{t}": sum(len(r) for r in rows if r["topic"].iat[0] == t)})
+    out = p["scores"] / "linear-full.parquet"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pd.concat(rows).to_parquet(out, index=False)
+    print(f"linear-full: {sum(len(r) for r in rows)} scores")
+
+
+def cmd_hybrid_freeze(args) -> None:
+    """Freeze the hybrid's bands (a hashed config) before any test judgment. No model calls."""
+    from cull import hybrid
+
+    p = _paths()
+    tpath = p["dir"] / "judge" / "test.jsonl"
+    if tpath.exists() and tpath.stat().st_size:
+        raise SystemExit("test judgments already exist: the bands had to be frozen before them")
+    h = hybrid.freeze_config(p["dir"] / "judge" / "hybrid_bands.json")
+    print(json.dumps({"hash": h, **hybrid.config()["bands"]}, indent=2))
+
+
+def cmd_hybrid(args) -> None:
+    """The hybrid's recall@20k for each frozen band, from linear-full and Claude-alone's test judgments."""
+    from cull import hybrid
+    from cull.contenders import claude_judge as J
+    from cull.track import scoring_run, sha256_file
+
+    p = _paths()
+    jroot = p["dir"] / "judge"
+    bh = hybrid.check_frozen(jroot / "hybrid_bands.json")
+    qrels = D.read_qrels(p["qrels"])
+    seed = D.read_seed(p["seed"])
+    samples = _samples(qrels, seed)
+    lf = pd.read_parquet(p["scores"] / "linear-full.parquet")
+    judged = J.load_judgments(jroot / "test.jsonl")
+    inputs = {**_inputs("qrels", "seed"), "linear_full": p["scores"] / "linear-full.parquet", "test_judgments": jroot / "test.jsonl"}
+    out = {"bands_hash": bh, "bands": {}}
+    with scoring_run("hybrid", {"contender": "hybrid", "k": K, "bands_hash": bh}, inputs) as log:
+        for name, band in hybrid.BANDS.items():
+            sc = {}
+            for t in D.TOPICS:
+                f = lf[lf["topic"] == t]
+                ranks = pd.Series(hybrid.linear_ranks(f["score"].to_numpy(), f["docid"].to_numpy(dtype=object)), index=f["docid"].to_numpy())
+                s = samples[t]
+                lr = ranks.loc[list(s.docids)].to_numpy()
+                lk = np.array([judged[f"{t}:{d}"].likelihood if f"{t}:{d}" in judged and judged[f"{t}:{d}"].error is None else np.nan for d in s.docids])
+                sc[t] = hybrid.hybrid_scores(lr, lk, band)
+            ests = _estimates(samples, sc)
+            log(ests, prefix=f"{name}.")
+            _save_scores(f"hybrid-{name}", samples, sc)
+            out["bands"][name] = {"ranks": list(band), "size": hybrid.BAND_SIZES[name], "estimates": {e.topic: e.as_dict() for e in ests}}
+        mlflow_tag = sha256_file(jroot / "hybrid_bands.json")
+        import mlflow
+
+        mlflow.set_tag("sha256.hybrid_bands", mlflow_tag)
+    _write_json(p["results"] / "hybrid.json", out)
+    print(json.dumps(out, indent=2, default=float))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -800,6 +1021,18 @@ def main(argv: list[str] | None = None) -> None:
     cp.add_argument("--workers", type=int, default=4)
     cp.add_argument("--seed", type=int, default=20261202)
     cp.set_defaults(fn=cmd_claude_pilot)
+    cr = sub.add_parser("claude-run", help="Claude via judge-kit: tune / heldout / test phases (resumable)")
+    cr.add_argument("--phase", choices=("tune", "heldout", "test"), required=True)
+    cr.add_argument("--round", type=int, required=True, help="the rubric round (0 = v1)")
+    cr.add_argument("--workers", type=int, default=4)
+    cr.add_argument("--past-usage-check", action="store_true", help="test phase: carry on past the usage check")
+    cr.set_defaults(fn=cmd_claude_run)
+    for name, fn, h in (
+        ("linear-full", cmd_linear_full, "the linear model's scores for the whole collection"),
+        ("hybrid-freeze", cmd_hybrid_freeze, "freeze the hybrid's bands before any test judgment"),
+        ("hybrid", cmd_hybrid, "the hybrid's recall for each frozen band"),
+    ):
+        sub.add_parser(name, help=h).set_defaults(fn=fn)
     ct = sub.add_parser("crossenc-time", help="seconds per window on this machine, and the estimate for change C")
     ct.add_argument("--steps", type=int, default=3)
     ct.set_defaults(fn=cmd_crossenc_time)

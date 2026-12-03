@@ -189,3 +189,51 @@ As TRAINING_LOOP.md (approved by Jody 12/1, chunking section 12/2):
   CPU first. If the estimated total is ≤ 3 hours, it runs on lid; otherwise as
   a Vertex AI custom training job on one GPU, same code. GPU arithmetic is not
   bit-reproducible, and the record says where it ran.
+
+## Change D (2026-12-02, Jody's calls): Claude, rubric v1 and its tuning
+
+Fixed before any tuning call. The step-9 pilot (50 tune-split seed documents,
+each judged twice, draft rubric v0) ran before this and is reported as a pilot.
+
+- **Route:** Sonnet 5.5 (`claude-sonnet-5-5`) through `claude -p` on the
+  subscription, effort low, tools off, `--system-prompt` replacing Claude
+  Code's prompt. A reply reporting another model is an error.
+- **Rubric v1 = round 0** (`claude_judge.rubric_for_round(0)`): Complaint J's
+  wording (Volteron Corporation; paragraph 8's "defendant"; one line saying
+  that in this collection the Company is Enron), paragraph 10 for 201, and one
+  output, a likelihood 0-100 that the document is responsive, with a one-line
+  reason. Ranking runs on the likelihood; yes/no for agreement is
+  likelihood >= 50.
+- **Tuning (judge-kit procedure), on the tune split only.** The held-out split
+  (40% of each request's 0/1 seed documents, seed 1, stratified by label) was
+  sealed by hash before the pilot.
+  - Each round judges the same fixed tuning sample: per request, up to 150
+    relevant and 150 not-relevant tune documents (seed 20261203).
+  - Up to 3 rounds after round 0. The main lever is the "merely shares words"
+    sentence; each round's rubric is in the code and its hash is logged.
+    Rounds 1-3 are recorded as judge-kit tuning rounds.
+  - **Selection rule:** the final rubric is the round with the highest mean,
+    over the three requests, of balanced accuracy, (recall + specificity) / 2,
+    on the tuning sample; ties go to the earlier round.
+- **The sealed check:** the chosen rubric is frozen in each request's vault,
+  every held-out document is judged, and the set is opened once. Reported per
+  request: agreement, recall, specificity (Wilson intervals), Cohen's kappa
+  (judge-kit's bootstrap interval) and the likelihood ranking's AUC.
+- **The test sample** opens only after that, and only on Jody's go. The run
+  pauses after its first 1,000 calls for a usage check.
+
+## Change E (2026-12-02, Jody's decision 3): the hybrid's bands
+
+Fixed before any test judgment (`cull hybrid-freeze` writes them, hashed; the
+test run refuses to start without them).
+
+- The linear model ranks the whole collection (score descending, ties by docid
+  ascending).
+- **Headline band, 5%:** 34,280 documents, centred on the 20,000 cut: linear
+  ranks 2,861 to 37,140 inclusive (17,140 on each side of the cut).
+- **10% row:** 68,559 documents. It can't be centred without passing rank 1, so
+  it is clipped: ranks 1 to 68,559.
+- Inside the band, Claude's likelihood orders the documents, ties broken by the
+  linear order; outside it, the linear order stands. The hybrid reuses
+  Claude-alone's test-sample judgments, so it makes no extra calls; its Claude
+  cost is the band's size times Claude's cost per document.

@@ -91,6 +91,12 @@ SHARES_WORDS = {
     "only in passing or in part. When in doubt, rate the likelihood higher: in a review, missing a responsive "
     "document costs more than reading an extra one. Sharing words with the request, without touching its "
     "subject, is not enough.",
+    # Round 2 (after round 1: recall 0.40, specificity 0.96; leaning didn't move the line): judge by subject,
+    # not vocabulary, in both directions.
+    2: "Judge by subject, not by vocabulary. A document is responsive if it deals with the kind of matter the "
+    "request describes even when it never uses the request's own terms: for example a deal, its structure, its "
+    "accounting, its approval or the people working on it, rather than the name the request gives it. Shared "
+    "words alone don't make a document responsive, and missing words alone don't make it unresponsive.",
 }
 
 

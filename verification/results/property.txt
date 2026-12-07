@@ -1,0 +1,70 @@
+# Row c: property test of the estimator, counted run (--hypothesis-profile=gate, 2,000 examples, --hypothesis-seed=0)
+
+Runs, in order (all on the box, Python 3.11.2):
+1. 7ed8369 tree + first draft (100 examples): "recall unbiased within 0.03" failed at k = 1 with weight 2
+   (estimate 0.0, truth 0.2): a budget below one weight. Pinned as a strict xfail.
+2. Trial at 2,000 examples: unbiasedness failed again (5 relevant among 213, k = 21.1: mean 0.077 vs 0.200);
+   recall exceeded 1.0 by one ulp (1.0000000000000002); the paired quantiles differed from a brute-force
+   expansion at an exact float tie of an estimated rank with k. First and third pinned as strict xfails;
+   bounds checked to within 1e-12.
+3. 857102a, counted (2,000): the unbiasedness property, narrowed to >= 40 relevant documents and k >= 10
+   weights, FAILED (judged_n {100: 15}, k = 10 weights exactly: 0.600 vs 0.650; the test put k on a weight
+   multiple and did not enforce 40 relevant in small lakes). Other four properties: 2,000 passing each.
+   Raw log overwritten by the next run; these lines were read from it before then.
+4. 7f0d625, counted (2,000), test fixed to its stated domain: the narrowed property FAILED again
+   (236 documents, 59 judged, 40 relevant packed at true ranks 1-37, 39, 40, 55, k = 40.5:
+   0.904 vs 0.975; 0.909 over 2,000 samples). Other four: 2,000 passing each.
+5. 4429eb7 (below): the recall-unbiasedness property is withdrawn as FAILED; its counterexamples are
+   pinned as four strict xfails. The four remaining properties pass at 2,000 examples each.
+
+Row c as planned ("the weighted estimator is unbiased within tolerance vs a brute-force truth"): FAIL.
+R_hat is unbiased (pass); recall@k is not unbiased in general (see DESIGN.md, Known limits).
+
+----- log of run 5 -----
+== property 2026-12-07T21:56:33Z sha 4429eb7c827230c178f331498bb855cab4b39279
+..xxx..x                                                                 [100%]
+============================ Hypothesis Statistics =============================
+tests/test_property_estimator.py::test_full_judgment_estimate_equals_brute_force_truth:
+
+  - during generate phase (13.57 seconds):
+    - Typical runtimes: ~ 3-9 ms, of which ~ 0-1 ms in data generation
+    - 2000 passing, 0 failing, and 1 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+tests/test_property_estimator.py::test_r_hat_is_unbiased:
+
+  - during generate phase (1295.39 seconds):
+    - Typical runtimes: ~ 544-791 ms, of which ~ 0-1 ms in data generation
+    - 2000 passing, 0 failing, and 1 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+tests/test_property_estimator.py::test_recall_in_unit_interval_and_monotone_in_k:
+
+  - during generate phase (14.73 seconds):
+    - Typical runtimes: ~ 1-8 ms, of which ~ 0-1 ms in data generation
+    - 2000 passing, 0 failing, and 169 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+tests/test_property_estimator.py::test_paired_difference_is_the_difference_on_identical_resamples:
+
+  - during generate phase (44.62 seconds):
+    - Typical runtimes: ~ 4-45 ms, of which ~ 0-1 ms in data generation
+    - 2000 passing, 0 failing, and 0 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+=========================== short test summary info ============================
+XFAIL tests/test_property_estimator.py::test_known_limit_budget_below_one_weight - known limit: a budget smaller than one judged document's weight finds nothing
+XFAIL tests/test_property_estimator.py::test_known_limit_relevant_documents_packed_at_the_cut - known limit: relevant documents packed just above the cut bias the estimate low
+XFAIL tests/test_property_estimator.py::test_known_limit_few_relevant_near_the_cut - known limit: few relevant documents near the cut bias the estimate low
+XFAIL tests/test_property_estimator.py::test_known_limit_copy_counts_at_an_exact_tie_with_k - known limit: at an exact float tie of an estimated rank with k, copy counts drop one copy
+4 passed, 4 xfailed in 1377.40s (0:22:57)
+== property exit 0
+2026-12-07T22:19:33Z

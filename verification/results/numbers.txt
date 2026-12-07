@@ -1,0 +1,84 @@
+# Numbers the README and DESIGN cite, generated from the run's result files (counts and numbers only).
+# Source: $CULL_DATA/results/*.json on the box that ran them (copied 2026-12-07); generator: desk scratch numbers.py.
+
+source: compare.json sha256 ad141107c691576b1d557e0058f3b4ce211ab2488002aa77ce4f60d13b5468c8
+| Contender | 206 | 201 | 202 |
+|---|---|---|---|
+| Keyword (BM25) | 62.8% [39.2, 85.0] | 49.4% [28.8, 69.7] | 29.2% [16.7, 46.6] |
+| Dense vectors, first 512 tokens | 18.3% [8.7, 35.0] | 33.4% [16.8, 57.3] | 15.9% [7.3, 28.4] |
+| Dense vectors, best window (post-hoc) | 35.0% [14.7, 60.6] | 48.6% [29.5, 67.5] | 21.8% [11.4, 37.4] |
+| Linear (TF-IDF + logistic regression) | 40.9% [20.8, 68.0] | 50.5% [33.5, 71.8] | 57.0% [35.8, 84.2] |
+| PyTorch cross-encoder, mean of 5 training seeds | 32.4% (seeds 18.1-39.0) | 64.4% (seeds 51.4-76.7) | 49.7% (seeds 45.0-54.7) |
+| PyTorch cross-encoder, first window | 45.0% [22.9, 69.1] | 56.8% [39.3, 78.7] | 40.2% [24.1, 61.9] |
+| Claude alone | 57.0% [35.6, 89.1] | 60.2% [41.1, 83.0] | 79.5% [62.4, 89.9] |
+| Hybrid, 5% band | 45.0% [26.4, 72.0] | 67.7% [47.9, 86.1] | 59.3% [37.8, 85.7] |
+| Hybrid, 10% band | 51.0% [30.6, 80.9] | 67.6% [47.9, 86.3] | 59.5% [38.0, 87.3] |
+
+paired (A - B, points, 95% interval, verdict):
+- dense - bm25: 206 -44.6 [-70.4, -19.6] B; 201 -16.0 [-32.5, +7.9] tie; 202 -13.3 [-28.7, -1.0] B
+- dense-chunked - bm25: 206 -27.8 [-48.4, -11.1] B; 201 -0.8 [-8.3, +8.9] tie; 202 -7.4 [-19.2, +1.8] tie
+- dense-chunked - dense: 206 +16.8 [-5.4, +45.8] tie; 201 +15.2 [-7.0, +31.1] tie; 202 +5.9 [-4.4, +17.5] tie
+- linear - bm25: 206 -21.9 [-52.5, +0.4] tie; 201 +1.0 [-23.4, +28.6] tie; 202 +27.8 [+14.3, +49.4] A
+- linear - dense: 206 +22.7 [+4.5, +42.5] A; 201 +17.1 [-16.1, +48.9] tie; 202 +41.1 [+24.6, +64.6] A
+- crossenc-mean - linear: 206 -8.5 [-20.3, +8.2] tie; 201 +14.0 [-7.4, +32.0] tie; 202 -7.3 [-20.2, +3.2] tie
+- crossenc-mean - bm25: 206 -30.4 [-55.0, -9.2] B; 201 +15.0 [+3.1, +27.9] A; 202 +20.5 [+6.5, +39.5] A
+- crossenc-first - linear: 206 +4.1 [-26.5, +39.1] tie; 201 +6.3 [-5.8, +22.8] tie; 202 -16.8 [-32.2, -7.4] B
+- crossenc-mean - crossenc-first: 206 -12.6 [-40.3, +14.2] tie; 201 +7.7 [-9.0, +21.3] tie; 202 +9.5 [+1.8, +21.9] A
+- claude - linear: 206 +16.1 [+2.7, +42.0] A; 201 +9.8 [-24.6, +39.8] tie; 202 +22.5 [-11.2, +49.4] tie
+- claude - bm25: 206 -5.8 [-37.5, +25.5] tie; 201 +10.8 [-10.7, +35.2] tie; 202 +50.3 [+22.6, +70.2] A
+- claude - crossenc-mean: 206 +24.6 [+10.4, +45.2] A; 201 -4.2 [-25.1, +20.6] tie; 202 +29.8 [-0.1, +54.3] tie
+- hybrid-5pct - claude: 206 -12.0 [-30.1, +1.4] tie; 201 +7.5 [-17.9, +32.0] tie; 202 -20.2 [-48.0, +14.2] tie
+- hybrid-10pct - claude: 206 -6.1 [-22.7, +5.8] tie; 201 +7.3 [-17.3, +31.9] tie; 202 -20.0 [-47.1, +14.6] tie
+- hybrid-5pct - linear: 206 +4.1 [+0.0, +20.6] tie; 201 +17.3 [+1.0, +36.5] A; 202 +2.3 [-5.8, +10.9] tie
+- hybrid-5pct - bm25: 206 -17.8 [-45.8, +4.9] tie; 201 +18.3 [-6.7, +44.7] tie; 202 +30.1 [+14.3, +52.8] A
+- hybrid-5pct - crossenc-mean: 206 +12.6 [+2.9, +25.4] A; 201 +3.3 [-16.6, +26.4] tie; 202 +9.6 [-2.2, +22.8] tie
+- hybrid-10pct - linear: 206 +10.0 [+1.9, +28.6] A; 201 +17.1 [+1.1, +36.5] A; 202 +2.5 [-4.8, +13.3] tie
+- hybrid-10pct - bm25: 206 -11.9 [-41.3, +11.3] tie; 201 +18.2 [-6.5, +45.4] tie; 202 +30.3 [+15.3, +54.0] A
+- hybrid-10pct - crossenc-mean: 206 +18.5 [+8.1, +32.7] A; 201 +3.1 [-16.5, +26.6] tie; 202 +9.8 [+0.9, +23.0] A
+
+verdicts: {"H1": true, "H2": false, "H3": null, "H4_truncated_preregistered": true, "H4_chunked_posthoc": true}
+H3 cost shares: {"hybrid-5pct": 0.05000058343737967, "hybrid-10pct": 0.09999970828131016}
+what-if range (excluding per-seed rows): 5.7% (dense) to 33.4% (hybrid-10pct)
+what-if: {"bm25": [13.8, 18.2, 16.8], "dense": [5.7, 13.0, 10.0], "dense-chunked": [8.6, 17.9, 12.8], "linear": [9.2, 18.3, 31.9], "crossenc-first": [10.5, 21.5, 23.0], "claude": [13.8, 22.6, 32.9], "hybrid-5pct": [10.2, 24.6, 33.2], "hybrid-10pct": [11.6, 24.7, 33.4], "crossenc-mean": [7.3, 24.0, 28.2]}
+
+nist_check.json sha256 547e2dc010270b80eef42d1bfe92a3df33f69a5a3b3a8c8893d165b7b7bfee5a
+- 206: NIST 0.617, ours (all judged) 0.629, |diff| 0.012, ours (seed docs excluded) 0.628
+- 201: NIST 0.498, ours (all judged) 0.492, |diff| 0.006, ours (seed docs excluded) 0.494
+- 202: NIST 0.317, ours (all judged) 0.325, |diff| 0.008, ours (seed docs excluded) 0.292
+
+claude_test.json sha256 dfca1e1eb3c267121e514d21b4706a8055367bf5a4af5bd97c58bbbc1ccdbff9: items 7592, judged 7592, items_without_judgment 0, errors 0, models ['claude-sonnet-5-5'], prompt tokens sum 30326749, output tokens sum 621712
+claude.json sha256 d3d6e5e03f618094ac63babd0e160124987e42cbd47bcf9405a33ccde0e9dc5c: calls 7592, errors 0, yes_share 0.150
+hybrid.json sha256 c214ac42c0e54082dba1a0834befadaf2b80e3735626c2600170f4c9ad1fdaf6: bands {"5pct": [2861, 37140], "10pct": [1, 68559]} hash d3b23ea5b39df6191c3fea0b2ee4fa80e7377564a468e9e830674f60a6801938
+claude_tune_r0.json: selection_key 0.6589
+claude_tune_r1.json: selection_key 0.6472
+claude_tune_r2.json: selection_key 0.6805
+claude_tune_r3.json: selection_key 0.7038
+claude_heldout_r3.json: items 965, selection_key 0.7088
+
+coverage_sim.json sha256 5e2bf3c3ed87ce903cb4a87037bc6ee7ed47779d882d1ab4b9d22d3b0b64a3fd: sims per cell 500
+- coverage 2010-shaped: 64.8% to 93.6% over 9 cells
+- coverage unpooled: 92.6% to 96.0% over 9 cells
+- coverage paired: 63.0% to 94.0% over 9 cells
+
+all result files:
+- bm25-all-judged.json 01f31d5f306c4d4da4fb92d0efc8f1995e364406846d592b0897028b211db1e0
+- bm25.json c88217c8b67c4b3da96ed546b24f90d22574c14c283de051ab98567f74176dc5
+- claude.json d3d6e5e03f618094ac63babd0e160124987e42cbd47bcf9405a33ccde0e9dc5c
+- claude_heldout_r3.json 408709999f585c113fc77ece9cfd43a675d89528e7f9324c92e74ed89f1ef290
+- claude_pilot.json 920fe9fc5861514e87869854d06ac2188d2c24cebabec1aac59608c1c87b9c4a
+- claude_pilot_runA.json 0e9ecf1d2afb37aaa4ae6e57b958709ee58b2faa538d1a1e853ea78b71615dd5
+- claude_test.json dfca1e1eb3c267121e514d21b4706a8055367bf5a4af5bd97c58bbbc1ccdbff9
+- claude_tune_r0.json dc9b2dafaa4968c9494da05f10f5ceb67dd8887a496d65665c89793e7d473197
+- claude_tune_r1.json 9399d2b7fed87cc5a4bf7453b7c45b02084150cd50388da07cde3b3e37e03107
+- claude_tune_r2.json 55c9d24d7a182d2e07e4bbdc54894b63b691a753273821a068c0f6a81e1a64ca
+- claude_tune_r3.json 5b33d4c0cd3281da2dc9e85db39d584a288e6e6a1b589803f15046e315628809
+- compare.json ad141107c691576b1d557e0058f3b4ce211ab2488002aa77ce4f60d13b5468c8
+- coverage_sim.json 5e2bf3c3ed87ce903cb4a87037bc6ee7ed47779d882d1ab4b9d22d3b0b64a3fd
+- crossenc.json 41309e29bd341532738df8538d17058a3464d287e85b076263759a74556a5e16
+- dense-chunked.json a340870f387066600c24cc1b98d6c25dc9ba45cfaaa7af6bd5170f6a883b96f1
+- dense.json be4a1670ae256a1ab68582aa8e6f8ed58fd4efeb44140ee924dc20488abb8105
+- fake-perfect.json 142031bb237dc08e39e4e2fbdb0f0dc06f5133ef689ac49f84299bf229e96f68
+- fake-random.json 86acb5c399e50d6fce7242315f48361ef0eac779462aa3479c55ed54b6e26ee3
+- hybrid.json c214ac42c0e54082dba1a0834befadaf2b80e3735626c2600170f4c9ad1fdaf6
+- linear.json e006eeb8177742cd742d973c86ff833e90b782b72d7bb8f730dacd2bd4b1fd40
+- nist_check.json 547e2dc010270b80eef42d1bfe92a3df33f69a5a3b3a8c8893d165b7b7bfee5a

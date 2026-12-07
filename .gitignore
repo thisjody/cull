@@ -11,6 +11,9 @@ runs/
 results/
 # Gate evidence: counts, hashes and test output only, never document text.
 !/verification/results/
+/verification/results/*
+!/verification/results/*.md
+!/verification/results/*.txt
 mlruns/
 mlartifacts/
 # Python

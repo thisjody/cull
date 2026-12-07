@@ -1,0 +1,25 @@
+== suite 2026-12-07T21:56:33Z sha 4429eb7c827230c178f331498bb855cab4b39279
+uv 0.13.7 (x86_64-unknown-linux-gnu)
+Python 3.11.2
+Linux 6.1.0-57-cloud-amd64
+PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+........................................................................ [ 54%]
+......................................ssssssssssss..xxx..x...            [100%]
+=============================== warnings summary ===============================
+tests/test_claude_run.py::test_tune_round_records_judge_kit_rounds_only_from_round_one
+  ~/scratch/cull-gate/final-4429eb7/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
+    sqlalchemy.orm.configure_mappers()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [3] tests/test_pass_rules.py:56: CULL_DATA with downloaded judgments not available
+SKIPPED [3] tests/test_pass_rules.py:62: CULL_DATA with downloaded judgments not available
+SKIPPED [3] tests/test_pass_rules.py:68: CULL_DATA with downloaded judgments not available
+SKIPPED [3] tests/test_pass_rules.py:44: CULL_DATA with downloaded judgments not available
+XFAIL tests/test_property_estimator.py::test_known_limit_budget_below_one_weight - known limit: a budget smaller than one judged document's weight finds nothing
+XFAIL tests/test_property_estimator.py::test_known_limit_relevant_documents_packed_at_the_cut - known limit: relevant documents packed just above the cut bias the estimate low
+XFAIL tests/test_property_estimator.py::test_known_limit_few_relevant_near_the_cut - known limit: few relevant documents near the cut bias the estimate low
+XFAIL tests/test_property_estimator.py::test_known_limit_copy_counts_at_an_exact_tie_with_k - known limit: at an exact float tie of an estimated rank with k, copy counts drop one copy
+117 passed, 12 skipped, 4 xfailed, 1 warning in 287.31s (0:04:47)
+== suite exit 0
+2026-12-07T22:01:27Z

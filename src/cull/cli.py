@@ -740,6 +740,59 @@ def _seal_vaults(seed_df: pd.DataFrame, root: Path) -> dict:
     return out
 
 
+def _write_atomic(path: Path, text: str) -> None:
+    """Write `text` to `path` so a crash leaves the old file or the new one, never a torn one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _read_labels(path: Path) -> dict:
+    """The kept held-out labels, or {} if there is no file or it does not parse (a torn write
+    from before writes were atomic); the caller recovers missing labels from the vaults."""
+    if not path.exists():
+        return {}
+    try:
+        d = json.loads(path.read_text())
+    except json.JSONDecodeError:
+        print(f"{path.name} does not parse; recovering the held-out labels from the vaults")
+        return {}
+    if not isinstance(d, dict) or not all(isinstance(v, bool) for v in d.values()):
+        print(f"{path.name} is not a labels map; recovering the held-out labels from the vaults")
+        return {}
+    return d
+
+
+def _opened_labels(vault, ch: str) -> dict[str, bool]:
+    """The labels of a held-out set the vault has already opened for config `ch`.
+
+    judge-kit returns the labels once, from open(). If they were lost after that (a crash
+    before the write), the set is spent for this same config, so reading the vault's sealed
+    file again reveals nothing a second open would not. Refuses unless the vault records the
+    open for `ch` and the file still matches its sealed hashes."""
+    from judge_kit.vault import content_hash, manifest_hash
+
+    g = vault.current()
+    if g.state != "spent" or g.config_hash != ch:
+        raise SystemExit(f"{vault.root.name}: the held-out set was not opened for this config; its labels can't be recovered")
+    opened = [e for e in vault.events() if e.get("event") == "open" and e.get("gen") == g.n]
+    if not opened or any(e.get("config_hash") not in (ch, None) for e in opened):
+        raise SystemExit(f"{vault.root.name}: the ledger does not record the open for this config; run judge-kit's repair/verify")
+    held = json.loads((vault.root / f"gen-{g.n:03d}" / "heldout.json").read_text())
+    if manifest_hash(held["ids"]) != held["manifest_hash"] or content_hash(held["labels"]) != held.get("content_hash"):
+        raise SystemExit(f"{vault.root.name}: the held-out file does not match its sealed hashes")
+    return {i: bool(v) for i, v in held["labels"].items()}
+
+
 def _claude_texts(ids: list[str]) -> tuple[dict[str, str], str]:
     """Each "<topic>:<docid>" id's text, cut at the cross-encoder's 16-window cap for its request.
     Refuses ids the corpus does not hold (they would be judged as empty documents)."""
@@ -874,7 +927,7 @@ def cmd_claude_run(args) -> None:
         lpath = jroot / f"heldout_labels_r{args.round}.json"
         for t in D.TOPICS:
             g = vaults[t]["vault"].current()
-            if g.state == "spent" and not (lpath.exists() and g.config_hash == ch):
+            if g.state == "spent" and g.config_hash != ch:  # spent for this config: rescored from its labels
                 raise SystemExit(f"vault-{t}: the held-out set is already spent")
             if g.state == "frozen" and g.config_hash != ch:
                 raise SystemExit(f"vault-{t}: frozen for a different config")
@@ -932,12 +985,20 @@ def cmd_claude_run(args) -> None:
             missing = [i for i in ids if i not in judged or judged[i].error]
             if missing:
                 raise SystemExit(f"{len(missing)} held-out items have no judgment; rerun before opening")
-            # judge-kit hands the labels out once, when the set opens: keep them (labels only).
-            labels = json.loads(lpath.read_text()) if lpath.exists() else {}
+            # judge-kit hands the labels out once, when the set opens: keep them (labels only),
+            # written atomically after each open. A crash between an open and its write, or a
+            # labels file that does not parse, is recovered from the vault's own record of the
+            # set it opened for this config (_opened_labels).
+            labels = _read_labels(lpath)
             for t in D.TOPICS:
-                if vaults[t]["vault"].current().state != "spent":
-                    labels.update(vaults[t]["vault"].open(cfg))
-                    lpath.write_text(json.dumps(labels))
+                v = vaults[t]["vault"]
+                if v.current().state != "spent":
+                    labels.update(v.open(cfg))
+                    _write_atomic(lpath, json.dumps(labels))
+                elif not vaults[t]["heldout"] <= set(labels):
+                    labels.update(_opened_labels(v, ch))
+                    _write_atomic(lpath, json.dumps(labels))
+                    print(f"vault-{t}: held-out labels recovered from the vault's opened set ({len(vaults[t]['heldout'])} ids)")
             if set(labels) != set(ids):
                 raise SystemExit("held-out labels do not cover the held-out ids")
         if labels is not None:

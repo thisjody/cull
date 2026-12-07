@@ -113,7 +113,8 @@ This downloads the corpus text (`edrmv2txt-v2.tar.bz2`, 596 MB), the judgments
 (`qrels.t10legallearn.gz`), the seed set (`seed.csv`) and NIST's scoring
 toolkit (`dolegal10eval`, `calc1.c`, `calc2.c`), plus NIST's `readme.txt` and the
 official 2010 results (`t10legallearn-results.zip`), into `<dir>/raw/`, and writes
-`<dir>/SHA256SUMS`. The digests this project used (2026-12-01):
+`<dir>/SHA256SUMS`. It exits nonzero unless these six files match the digests this
+project used (2026-12-01), which are committed in `scripts/SHA256SUMS.expected`:
 
 ```
 87ae04ed6eee7dc3902c88f0029c6996466e71887b9070605c770f7975c0c06b  edrmv2txt-v2.tar.bz2
@@ -126,8 +127,9 @@ dd47d52f9f0e414f8a8eeb7e29bc5d2d2d84bff31da66717cca3dd4010015fab  dolegal10eval
 
 NIST's readme names the toolkit script `dolegal10`. That URL returns 404, so the
 script comes from the track coordinators' mirror, where it is named
-`dolegal10eval`. NIST still serves `calc1.c` and `calc2.c`, and `fetch.sh`
-checks that they match the mirror's copies.
+`dolegal10eval`. NIST still serves `calc1.c` and `calc2.c`; `fetch.sh` fetches
+them from NIST and exits nonzero if that fetch fails or either differs from the
+mirror's copy.
 
 ## Run
 
@@ -151,12 +153,13 @@ uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents
                                      # CULL_CLAUDE_BIN names the binary)
 uv run python -m cull claude-run --phase tune --round N     # Claude tuning round N on the tune split
 uv run python -m cull claude-run --phase heldout --round N  # the one sealed check (only the pre-registered pick)
-uv run python -m cull claude-run --phase test --round N     # the test sample; pauses at ~1,000 (exit 3) until --past-usage-check
+uv run python -m cull hybrid-freeze  # freeze the hybrid's bands and the qrels digest, before any test judgment
+uv run python -m cull claude-run --phase test --round N     # the test sample; pauses at ~1,000 judgments (exit 3) until --past-usage-check
 uv run python -m cull linear-full    # linear scores for the whole collection (the hybrid's ranking)
-uv run python -m cull hybrid-freeze  # freeze the hybrid's bands, before any test judgment
 uv run python -m cull claude-scores  # Claude alone: scores and recall from the test judgments
 uv run python -m cull hybrid         # the hybrid's recall for each band
-uv run python -m cull compare        # paired differences, bulk what-if, H1/H4 readings
+uv run python -m cull compare        # paired differences, bulk what-if, H1-H4 readings (names any contender
+                                     # with no saved scores on stderr, and skips it)
 uv run python -m cull coverage-sim   # interval coverage on simulated lakes (~30 min on 8 cores)
 
 uv run pytest                    # unit, leakage, property and synthetic smoke tests

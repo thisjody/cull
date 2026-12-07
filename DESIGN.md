@@ -60,13 +60,18 @@ which glosses 201. The source URL is in the module.
 Each contender scores only a topic's **scored set**: its judged documents (about
 2,720) minus every seed document for that topic.
 - A judged document in stratum s weighs `w = rows(s) / judged(s)`, computed
-  from the full judged sample before seed documents are dropped. That keeps it
-  an unbiased domain estimate over the non-seed documents.
+  from the full judged sample before seed documents are dropped, so weighted
+  sums such as R_hat stay unbiased domain estimates over the non-seed documents.
 - `R_hat = sum(w * rel)`.
 - Documents are ordered by score descending, with ties broken by docid
   ascending (the same rule as the full run file).
 - A document's estimated rank is the running sum of w, and
-  `recall@k = sum(w * rel, est_rank <= k) / R_hat`.
+  `recall@k = sum(w * rel, est_rank <= k) / R_hat`, clamped to [0, 1].
+- Estimated ranks are sums of rational weights taken in floating point, so a
+  rank equal to k can round to either side of it. Every path (point estimate,
+  single and paired bootstrap, what-if) compares ranks with k(1 + 1e-12)
+  through one function (`_copies_inside`), so exact ties count as inside and
+  all paths agree on any resample.
 - The interval is a seeded stratified bootstrap: 2,000 replicates, each
   resampling within each stratum, and the 2.5th and 97.5th percentiles.
 
@@ -80,8 +85,9 @@ assessor error, or the randomness in a contender's own training.
   difference recall_A - recall_B per replicate gives a percentile interval
   (2,000 replicates, seed 0). A beats B when the interval's lower end is above 0.
   A side may be several runs (training seeds); its recall is then their mean per
-  replicate. Copy counts give the same recall as the sorted expansion the
-  single-contender bootstrap uses (a property test checks this).
+  replicate. The single-contender bootstrap turns each of its resamples into
+  the same copy counts and the same arithmetic; a property test checks both
+  against a brute-force expansion.
 - **Bulk what-if** (`bulk_what_if`). Recall if stratum 1,000,000 held its exact
   one-sided 95% Clopper-Pearson bound of relevant documents (the rule of three
   at zero), spread over the bulk in proportion to weight.
@@ -173,8 +179,8 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   - **Judgments files** (`judge_many`): one JSON line per call, appended and
     fsynced as it lands (a torn last line is ended before appending); a rerun
     skips keys with an error-free judgment and retries the rest; a failed call is
-    recorded as an error category and the run goes on; after 8 rate- or
-    usage-limit errors in a row the queue stops.
+    recorded as an error category and the run goes on; after 8 rate-limit,
+    usage-limit or authentication errors in a row the queue stops.
   - **Sealed split (judge-kit, pinned commit).** Per request, the 0/1 seed
     documents split 60/40 into tune and held-out (seed 1, stratified by label);
     the held-out ids are sealed by hash before any prompt runs. A rerun checks
@@ -192,14 +198,20 @@ All settings were fixed before scoring, and nothing was tuned on test results.
       relevant and 150 not-relevant tune documents, seed 20261203) with round
       N's rubric; rounds 1-3 are recorded as judge-kit tuning rounds. Agreement,
       recall, specificity (Wilson), kappa and AUC per request.
-    - `--phase heldout --round N`: refuses any N but the pre-registered pick
+    - `--phase heldout --round N`: refuses while any scored tuning round has
+      documents without a judgment, and any N but the pre-registered pick
       (best mean per-request balanced accuracy, ties to the earlier round);
       freezes it, judges every held-out document, opens the sealed set once and
-      keeps its labels.
-    - `--phase test --round N`: needs every vault opened for that config and
-      the hybrid's bands frozen; pauses after about 1,000 judged documents with
+      keeps its labels, written atomically after each open. If a run dies
+      between an open and that write, or the labels file does not parse, a
+      rerun takes the labels from the vault's own record of the set it opened
+      for that config, after checking the ledger and the sealed hashes.
+    - `--phase test --round N`: needs every vault opened for that config, the
+      hybrid's bands frozen, and the qrels file byte-identical (sha256) to the
+      one recorded when they were frozen; otherwise it exits nonzero before any
+      call. It pauses after about 1,000 error-free judgments with
       a `== usage-check` line and exit 3, and carries on only with
-      `--past-usage-check`. Exit 4 means a rate or usage limit stopped it, exit 5
+      `--past-usage-check`. Exit 4 means a limit or a failed login stopped it, exit 5
       that some documents still have no judgment; a rerun resumes either way.
 - **Hybrid** (`cull.hybrid`; `cull linear-full`, `cull hybrid-freeze`,
   `cull hybrid`). The linear model scores the whole collection and ranks it
@@ -208,7 +220,7 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   the 20,000 cut); the 10% band is ranks 1-68,559 (clipped at rank 1). Inside a
   band Claude's likelihood orders the documents, ties by the linear order;
   outside it the linear order stands. The bands are frozen by hash before any
-  test judgment. The hybrid reuses Claude-alone's test judgments.
+  test judgment, with the sha256 of the qrels file beside them. The hybrid reuses Claude-alone's test judgments.
 
 - **`cull claude-scores`** turns the test judgments into Claude-alone's scores
   (the likelihood) and its recall@20k; it refuses while any scored document
@@ -232,7 +244,8 @@ Runs added for Amendment 1 and the cross-encoder:
 - `compare-paired` hashes every score file it reads (`sha256.scores.<name>`),
   logs each contender's recall, the paired differences with intervals, the
   what-if rows and the number of cross-encoder seeds scored. H1 is read only
-  when all 5 seeds are scored.
+  when all 5 seeds are scored. A contender with no saved scores is skipped and
+  named on stderr.
 - `coverage-sim` logs the coverage rate per request, bulk rate and interval.
 - `dense-chunked` logs window counts and the share of documents over the cap.
 - `crossenc` hashes the job's inputs and its outputs (scores and info per
@@ -276,7 +289,7 @@ its pilot ids.
   recall is in [0, 1] and never falls as k grows; the paired difference is the
   difference of recalls on the same resamples, each checked against a
   brute-force expansion, and its verdict comes from the interval. Recall itself
-  is not unbiased; four known limits are pinned as strict xfails (Known limits).
+  is not unbiased; three known limits are pinned as strict xfails (Known limits).
 - `test_compare.py`: what `compare` hashes, when H1 is read, the Claude and
   hybrid pairs, and the H2 and H3 readings recomputed from their own rules.
 - `test_hybrid.py`: the band numbers, the hybrid order restricted to a sample
@@ -300,22 +313,12 @@ CPU torch installed so the cross-encoder's leakage tests run.
 - An estimated rank moves in steps of a judged document's weight, so recall at
   a budget near one weight is coarse (a budget below one weight can find
   nothing). At k = 20,000 the largest weight is about 1,100.
-- recall@k is a ratio with estimated ranks, so it is not unbiased: estimated
-  ranks smear documents across the cut, and relevance concentrated near the
-  cut pulls the estimate low. Synthetic cases, mean over stratified samples:
-  5 relevant among 200 documents, half judged, k = 21: 0.103 against a true
-  0.200 (200 samples); 40 relevant among 236, a quarter judged, 39 of them
-  ranked at or just above k = 40.5: 0.909 against 0.975 (2,000 samples). A Hypothesis property asking for the mean
-  within 0.03 of the truth failed at 2,000 examples, also on a domain narrowed
-  after the first failures (VERIFICATION.md); the counterexamples are pinned
-  as strict xfails in `tests/test_property_estimator.py`. The coverage
-  simulation (below) is the evidence for the real strata.
-- Estimated ranks are compared with k in floating point. Where a document's
-  estimated rank equals k up to rounding, whether it counts depends on the
-  rounding: the single estimate uses `cumsum(w) <= k`, the paired bootstrap
-  `floor((k - prev) / w)`, and the two can disagree by one copy (pinned as a
-  strict xfail). With the real, fractional weights an exact tie at k = 20,000
-  is not expected, but the code does not rule it out.
+- recall@k is a ratio of weighted sums over estimated ranks, and it is not
+  unbiased. Where relevant documents crowd the cut it runs low. Synthetic
+  cases, mean over stratified samples: 0.103 against a true 0.200 (5 relevant
+  among 200, half judged, k = 21); 0.909 against 0.975 (40 relevant among 236,
+  a quarter judged, packed at k = 40.5). Both are pinned as strict xfails in
+  `tests/test_property_estimator.py`.
 - The single-contender and paired intervals are nominal 95%: the coverage
   simulation found 64.8-93.6% (single) and 63.0-94.0% (paired) for
   2010-shaped rankings (README, Results).

@@ -10,7 +10,10 @@ its top k.
 For a contender's scores over the scored set:
   R_hat         = sum(w * rel)                       (estimated relevant documents)
   est_rank(d)   = sum of w over scored docs ordered at or before d
-  recall@k      = sum(w * rel for docs with est_rank <= k) / R_hat
+  recall@k      = sum(w * rel for docs with est_rank <= k) / R_hat, in [0, 1]
+
+est_rank is compared with k(1 + TIE_RTOL), so an exact tie with k counts as inside
+whichever way floating point rounds it, in every path below.
 
 Order is by score descending, ties broken by docid ascending, the same rule the
 full-collection run file uses, so the sample order is the restriction of the full
@@ -103,13 +106,46 @@ def rank_order(scores: np.ndarray, docids: np.ndarray) -> np.ndarray:
     return np.lexsort((np.asarray(docids, dtype=str), -scores))
 
 
+# An estimated rank counts as inside the budget when it is at most k(1 + TIE_RTOL). Ranks are
+# sums of rational weights taken in floating point, so a rank that equals k exactly can round
+# to either side of it; the slack puts exact ties inside, as exact arithmetic would. Every
+# path (point estimate, single bootstrap, paired bootstrap, what-if) compares through
+# _copies_inside, so they agree on every resample.
+TIE_RTOL = 1e-12
+
+
+def _budget(k: float) -> float:
+    return k + TIE_RTOL * max(abs(k), 1.0)
+
+
+def _copies_inside(w_sorted: np.ndarray, counts: np.ndarray, k: float) -> np.ndarray:
+    """Copies of each document inside the budget; documents in ranked order, counts[r, i] copies.
+
+    Copy j (1-based) of document i sits at estimated rank prev_i + j * w_i, where prev_i is
+    the weight of every copy ranked before it, so the copies inside number
+    clip(floor((budget - prev_i) / w_i), 0, c_i)."""
+    wc = counts * w_sorted
+    prev = np.cumsum(wc, axis=-1) - wc
+    return np.clip(np.floor((_budget(k) - prev) / w_sorted), 0, counts)
+
+
+def _recall_counts(w_sorted: np.ndarray, rel_sorted: np.ndarray, counts: np.ndarray, k: float) -> np.ndarray:
+    """recall@k per resample row (documents in ranked order, counts[r, i] copies of doc i),
+    clamped to [0, 1]; NaN for a row with no relevant copy."""
+    counts = np.atleast_2d(np.asarray(counts, dtype=np.float64))
+    inside = _copies_inside(w_sorted, counts, k)
+    found = (inside * (w_sorted * rel_sorted)).sum(axis=1)
+    r_hat = (counts * w_sorted * rel_sorted).sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r = np.where(r_hat > 0, found / np.where(r_hat > 0, r_hat, 1.0), np.nan)
+    return np.clip(r, 0.0, 1.0)  # a sum over a sum taken in another order can land one ulp above 1
+
+
 def _recall_sorted(w_sorted: np.ndarray, rel_sorted: np.ndarray, k: float) -> float:
-    r_hat = float(np.sum(w_sorted * rel_sorted))
-    if r_hat <= 0:
-        return float("nan")
-    est_rank = np.cumsum(w_sorted)
-    inside = est_rank <= k
-    return float(np.sum(w_sorted[inside] * rel_sorted[inside]) / r_hat)
+    """recall@k of an expanded ranking, one copy per entry (used by tests as a brute force)."""
+    w_sorted = np.asarray(w_sorted, dtype=np.float64)
+    rel_sorted = np.asarray(rel_sorted)
+    return float(_recall_counts(w_sorted, rel_sorted, np.ones((1, len(w_sorted))), k)[0])
 
 
 def recall_at_k(sample: Sample, scores: np.ndarray, k: float = K_DEFAULT) -> float:
@@ -118,7 +154,7 @@ def recall_at_k(sample: Sample, scores: np.ndarray, k: float = K_DEFAULT) -> flo
     if len(scores) != len(sample):
         raise ValueError("one score per document in the sample")
     o = rank_order(scores, sample.docids)
-    return _recall_sorted(sample.weight[o], sample.rel[o], k)
+    return float(_recall_counts(sample.weight[o], sample.rel[o], np.ones((1, len(o))), k)[0])
 
 
 @dataclass(frozen=True)
@@ -153,7 +189,8 @@ def bootstrap_recall(
     w = sample.weight[o]
     rel = sample.rel[o]
     strat = sample.stratum[o]
-    point = _recall_sorted(w, rel, k)
+    n = len(o)
+    point = float(_recall_counts(w, rel, np.ones((1, n)), k)[0])
 
     rng = np.random.default_rng(seed)
     positions_by_stratum = [np.flatnonzero(strat == s) for s in np.unique(strat)]
@@ -162,8 +199,10 @@ def bootstrap_recall(
         idx = np.concatenate(
             [p[rng.integers(0, len(p), size=len(p))] for p in positions_by_stratum]
         )
-        idx.sort()  # positions in the ranked order; sorting keeps the ranking
-        vals[r] = _recall_sorted(w[idx], rel[idx], k)
+        # The resample as copy counts per position in the ranked order (a document's copies
+        # are adjacent), through the same arithmetic as the paired bootstrap.
+        counts = np.bincount(idx, minlength=n).astype(np.float64)[None, :]
+        vals[r] = _recall_counts(w, rel, counts, k)[0]
     vals = vals[~np.isnan(vals)]
     a = (1 - level) / 2
     lo, hi = (np.quantile(vals, [a, 1 - a]) if len(vals) else (float("nan"), float("nan")))
@@ -215,23 +254,6 @@ def resample_counts(stratum: np.ndarray, reps: int, rng: np.random.Generator) ->
         draws = rng.integers(0, m, size=(reps, m)) + (np.arange(reps)[:, None] * m)
         out[:, pos] = np.bincount(draws.ravel(), minlength=reps * m).reshape(reps, m)
     return out
-
-
-def _recall_counts(w_sorted: np.ndarray, rel_sorted: np.ndarray, counts: np.ndarray, k: float) -> np.ndarray:
-    """recall@k per resample row; documents in ranked order, counts[r, i] copies of doc i.
-
-    Copy j (1-based) of document i sits at estimated rank prev_i + j * w_i, where
-    prev_i is the weight of every copy ranked before it, so the copies inside the
-    budget number clip(floor((k - prev_i) / w_i), 0, c_i).
-    """
-    wc = counts * w_sorted
-    end = np.cumsum(wc, axis=1)
-    prev = end - wc
-    inside = np.clip(np.floor((k - prev) / w_sorted), 0, counts)
-    found = (inside * (w_sorted * rel_sorted)).sum(axis=1)
-    r_hat = (wc * rel_sorted).sum(axis=1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        return np.where(r_hat > 0, found / np.where(r_hat > 0, r_hat, 1.0), np.nan)
 
 
 def replicate_recalls(sample: Sample, scores: np.ndarray, counts: np.ndarray, k: float = K_DEFAULT) -> np.ndarray:
@@ -312,7 +334,7 @@ def bulk_what_if(sample: Sample, scores: np.ndarray, k: float = K_DEFAULT, level
         raise ValueError("one score per document in the sample")
     o = rank_order(scores, sample.docids)
     w, rel, strat = sample.weight[o], sample.rel[o], sample.stratum[o]
-    inside = np.cumsum(w) <= k
+    inside = _copies_inside(w, np.ones(len(w)), k) >= 1
     is_bulk = strat == bulk
     n_b = int(is_bulk.sum())
     r_b = int(rel[is_bulk].sum())
@@ -332,6 +354,6 @@ def bulk_what_if(sample: Sample, scores: np.ndarray, k: float = K_DEFAULT, level
         "p_upper": p_u,
         "U": u,
         "bulk_share_in_top_k": share,
-        "recall": (found_out + u * share) / denom if denom > 0 else float("nan"),
+        "recall": min(1.0, (found_out + u * share) / denom) if denom > 0 else float("nan"),
         "recall_as_estimated": recall_at_k(sample, scores, k),
     }

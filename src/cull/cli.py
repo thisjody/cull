@@ -863,7 +863,12 @@ def cmd_claude_run(args) -> None:
         for n in range(4):
             f = p["results"] / f"claude_tune_r{n}.json"
             if f.exists():
-                keys[n] = json.loads(f.read_text())["selection_key"]
+                rec = json.loads(f.read_text())
+                left = rec.get("items_without_judgment")
+                if left != 0:  # a partly judged round's key is not comparable with the others
+                    raise SystemExit(f"tuning round {n} is not fully judged ({'unknown' if left is None else left} items "
+                                     f"without a judgment): rerun `claude-run --phase tune --round {n}` before the held-out check")
+                keys[n] = rec["selection_key"]
         if not keys or J.selected_round(keys) != args.round:
             raise SystemExit(f"round {args.round} is not the pre-registered pick (best selection key over rounds {sorted(keys)})")
         lpath = jroot / f"heldout_labels_r{args.round}.json"

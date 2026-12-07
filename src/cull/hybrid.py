@@ -73,26 +73,84 @@ def config_hash(cfg: dict) -> str:
     return hashlib.sha256(json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def freeze_config(path) -> str:
-    """Write the band config once; later calls check it is unchanged. Returns its hash."""
+def _sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while b := f.read(1 << 20):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _read_record(p: Path) -> dict:
+    try:
+        stored = json.loads(p.read_text())
+    except json.JSONDecodeError:
+        raise RuntimeError("the frozen hybrid record is not valid JSON") from None
+    if not isinstance(stored, dict):
+        raise RuntimeError("the frozen hybrid record is not a JSON object")
+    return stored
+
+
+def freeze_config(path, qrels=None) -> str:
+    """Write the band config once; later calls check it is unchanged. Returns its hash.
+
+    With `qrels` (the judgments file), the record also holds its sha256, so the test phase
+    can refuse to run against judgments other than the ones the bands were frozen with. A
+    record frozen without that digest gains it here (cmd_hybrid_freeze allows that only
+    before any test judgment); a record holding a different digest is refused."""
     p = Path(path)
     cfg = config()
     h = config_hash(cfg)
     if p.exists():
-        stored = json.loads(p.read_text())
+        stored = _read_record(p)
         if stored.get("hash") != h or config_hash(stored.get("config", {})) != h:
             raise RuntimeError("the frozen hybrid config differs from this code's")
+        if qrels is not None:
+            q = _sha256(qrels)
+            if stored.get("qrels_sha256") is None:
+                stored["qrels_sha256"] = q
+                _write_atomic(p, json.dumps(stored, sort_keys=True, indent=2))
+            elif stored["qrels_sha256"] != q:
+                raise RuntimeError("the qrels file differs from the one the hybrid bands were frozen with")
         return h
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"config": cfg, "hash": h}, sort_keys=True, indent=2))
+    rec = {"config": cfg, "hash": h}
+    if qrels is not None:
+        rec["qrels_sha256"] = _sha256(qrels)
+    _write_atomic(p, json.dumps(rec, sort_keys=True, indent=2))
     return h
 
 
-def check_frozen(path) -> str:
+def _write_atomic(p: Path, text: str) -> None:
+    import os
+
+    tmp = p.with_name(f".{p.name}.tmp")
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+
+
+def check_frozen(path, qrels=None) -> str:
+    """The frozen config's hash, after checking it matches this code's bands. With `qrels`,
+    also check the record holds that file's sha256 (refusing a record frozen without one)."""
     p = Path(path)
     if not p.exists():
         raise RuntimeError("hybrid bands are not frozen: run `cull hybrid-freeze` before any test judgment")
-    return freeze_config(p)
+    stored = _read_record(p)
+    h = config_hash(config())
+    if stored.get("hash") != h or config_hash(stored.get("config", {})) != h:
+        raise RuntimeError("the frozen hybrid config differs from this code's")
+    if qrels is not None:
+        want = stored.get("qrels_sha256")
+        if want is None:
+            raise RuntimeError("the frozen hybrid record holds no qrels digest (frozen by an earlier version): "
+                               "re-freeze with `cull hybrid-freeze`, which is allowed only before any test judgment")
+        if want != _sha256(qrels):
+            raise RuntimeError("the qrels file differs from the one the hybrid bands were frozen with "
+                               f"({len(Path(qrels).read_bytes().splitlines())} lines now); the test phase will not run")
+    return h
 
 
 def linear_ranks(scores: np.ndarray, docids: np.ndarray, exclude=frozenset()) -> np.ndarray:

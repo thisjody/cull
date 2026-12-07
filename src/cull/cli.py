@@ -883,8 +883,8 @@ def cmd_claude_run(args) -> None:
             g = vaults[t]["vault"].current()
             if g.state != "spent" or g.config_hash != ch:
                 raise SystemExit(f"vault-{t}: the test sample opens only after the held-out set was opened for this config")
-        try:
-            hybrid.check_frozen(jroot / "hybrid_bands.json")
+        try:  # the bands, and the qrels they were frozen with, are unchanged
+            hybrid.check_frozen(jroot / "hybrid_bands.json", qrels=p["qrels"])
         except RuntimeError as e:
             raise SystemExit(str(e)) from None
         qrels = D.read_qrels(p["qrels"])
@@ -1025,7 +1025,10 @@ def cmd_hybrid_freeze(args) -> None:
     tpath = p["dir"] / "judge" / "test.jsonl"
     if tpath.exists() and tpath.stat().st_size:
         raise SystemExit("test judgments already exist: the bands had to be frozen before them")
-    h = hybrid.freeze_config(p["dir"] / "judge" / "hybrid_bands.json")
+    try:
+        h = hybrid.freeze_config(p["dir"] / "judge" / "hybrid_bands.json", qrels=p["qrels"])
+    except RuntimeError as e:
+        raise SystemExit(str(e)) from None
     print(json.dumps({"hash": h, **hybrid.config()["bands"]}, indent=2))
 
 

@@ -1,7 +1,7 @@
 [project]
 name = "cull"
 version = "0.1.0"
-description = "Recall at a 3% reading budget on the TREC 2010 Legal Track learning task: keyword, vectors, a linear model, and (later) Claude."
+description = "Recall at a 3% reading budget on the TREC 2010 Legal Track learning task: keyword, vectors, a linear model, a PyTorch cross-encoder, Claude and a hybrid."
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [

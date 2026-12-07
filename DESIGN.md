@@ -1,10 +1,10 @@
 # Design: what exists now
 
-Status 2026-12-02: plan steps 0, 0b and 3 to 7 are built (repo, tracking, data,
-scorer, BM25, dense, linear, the PyTorch fine-tune), plus Amendment 1 and the
-chunked windows (PREREGISTRATION.md). Claude: the step-9 pilot, the tuning
-rounds and the sealed held-out check have run; its test-sample run and the
-hybrid are built and wait for Jody's go. Not yet built: the write-up.
+Status 2026-12-07: everything in the plan is built and has run: the data,
+tracking and scorer, BM25, dense (truncated and chunked), linear, the PyTorch
+fine-tune, Amendment 1, Claude (pilot, tuning rounds, the sealed held-out
+check, the test-sample run) and the hybrid. The results are in README.md;
+VERIFICATION.md says what was checked and on which commit.
 
 ## The question
 
@@ -210,7 +210,11 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   outside it the linear order stands. The bands are frozen by hash before any
   test judgment. The hybrid reuses Claude-alone's test judgments.
 
-Not yet run: Claude's test-sample run and the hybrid (both wait for Jody's go).
+- **`cull claude-scores`** turns the test judgments into Claude-alone's scores
+  (the likelihood) and its recall@20k; it refuses while any scored document
+  has no error-free judgment. `cull hybrid` reads those judgments for each
+  frozen band, and `cull compare` pairs Claude alone and both bands against
+  linear, BM25 and the PyTorch mean, with the H2 and H3 readings.
 
 ## Tracking (`cull.track`)
 
@@ -266,6 +270,17 @@ its pilot ids.
 - `test_claude_run.py` (fake CLI, synthetic data): the tune, heldout and test
   phases end to end, the judge-kit round count, the selection rule, the spent
   set, the frozen bands, the usage pause and what the test run hashes.
+- `test_property_estimator.py` (hypothesis; `--hypothesis-profile=gate` runs
+  2,000 examples each): on synthetic collections with known truth, the estimate
+  equals a brute-force recall when every document is judged; R_hat is unbiased;
+  the mean estimate over repeated stratified samples is within 0.03 (plus five
+  Monte Carlo standard errors) of the truth for budgets of at least 10 times the
+  largest weight; recall is in [0, 1] and never falls as k grows; the paired
+  difference is the difference of recalls on the same resamples, each checked
+  against a brute-force expansion, and its verdict comes from the interval. A
+  budget below one judged document's weight is a known limit (strict xfail).
+- `test_compare.py`: what `compare` hashes, when H1 is read, the Claude and
+  hybrid pairs, and the H2 and H3 readings recomputed from their own rules.
 - `test_hybrid.py`: the band numbers, the hybrid order restricted to a sample
   (property), seed documents out of the linear ranking, the freeze.
 - `test_crossenc.py` (needs torch; a tiny offline BERT): max-window scoring,
@@ -284,5 +299,24 @@ CPU torch installed so the cross-encoder's leakage tests run.
   collection outside the pools is sampled at roughly 1 in 1,100. One relevant
   document there carries about 1,100 documents' weight. On 202, one such
   document is 22% of R_hat.
+- An estimated rank moves in steps of a judged document's weight, so recall at
+  a budget near one weight is coarse (a budget below one weight can find
+  nothing). At k = 20,000 the largest weight is about 1,100.
+- recall@k is a ratio with estimated ranks, so it is not unbiased in general:
+  with few relevant documents and one near the cut it runs low (a synthetic
+  case, 5 relevant documents among 200, half judged, k = 21: mean estimate
+  0.103 over 200 samples against a true 0.200). The property test checks it
+  within 0.03 of the truth only on lakes with at least 40 relevant documents
+  and a budget of at least 10 weights, a domain narrowed after these
+  counterexamples were found (VERIFICATION.md);
+  `tests/test_property_estimator.py` pins both as strict xfails.
+- The paired bootstrap counts copies with `floor((k - prev) / w)`; where a
+  copy's estimated rank equals k exactly in floating point, that can drop one
+  copy the single-contender bootstrap keeps (pinned as a strict xfail). With
+  the real weights an exact tie at k = 20,000 is not expected, but it is not
+  ruled out by the code.
+- The single-contender and paired intervals are nominal 95%: the coverage
+  simulation found 64.8-93.6% (single) and 63.0-94.0% (paired) for
+  2010-shaped rankings (README, Results).
 - Seed labels -1 and -2 are undocumented and are excluded both from training
   and from scoring.

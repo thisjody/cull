@@ -9,6 +9,8 @@ qrels*
 seed.csv
 runs/
 results/
+# Gate evidence: counts, hashes and test output only, never document text.
+!/verification/results/
 mlruns/
 mlartifacts/
 # Python

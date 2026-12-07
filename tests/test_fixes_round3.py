@@ -424,3 +424,49 @@ def test_recall_is_clamped_to_one():
         assert E._recall_sorted(w, rel, k) <= 1.0
         assert E._recall_counts(w, rel, np.ones((1, n)), k)[0] <= 1.0
     assert overshoots >= 1  # the case is exercised
+
+
+# ---------------------------------------------------------------- desk review of 31c66c0
+
+
+def test_hybrid_command_refuses_qrels_changed_after_the_freeze(cworld):
+    from cull import cli
+
+    tmp, state = cworld
+    _through_heldout(cli)
+    cli.main(["hybrid-freeze"])
+    q = tmp / "raw" / "qrels.t10legallearn"
+    q.write_text("".join(q.read_text().splitlines(keepends=True)[:-1]))
+    with pytest.raises(SystemExit, match="qrels"):
+        cli.main(["hybrid"])
+
+
+def test_hybrid_command_accepts_a_record_frozen_before_the_digest(cworld):
+    """Runs recorded before the digest existed can still be scored: the check applies when the record holds it."""
+    from cull import cli
+
+    tmp, state = cworld
+    _through_heldout(cli)
+    cli.main(["hybrid-freeze"])
+    p = tmp / "judge" / "hybrid_bands.json"
+    rec = json.loads(p.read_text())
+    rec.pop("qrels_sha256")
+    p.write_text(json.dumps(rec))
+    with pytest.raises(FileNotFoundError, match="linear-full"):  # past the frozen-record check, to the missing scores
+        cli.main(["hybrid"])
+
+
+def test_frozen_bands_record_fsyncs_its_directory(tmp_path, monkeypatch):
+    from cull import hybrid as H
+
+    dirs = []
+    real = os.fsync
+
+    def spy(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            dirs.append(fd)
+        return real(fd)
+
+    monkeypatch.setattr(os, "fsync", spy)
+    H.freeze_config(tmp_path / "bands.json")
+    assert dirs

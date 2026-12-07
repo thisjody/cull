@@ -1,12 +1,22 @@
-# Vertex AI custom job for contender 3, one request per job (run the three at once if quota allows).
-#   gcloud ai custom-jobs create --project <project> --region us-central1 --display-name cull-crossenc-<topic> --config vertex/job.yaml
-# Replace <image>, <sha>, <bucket> and <topic>. With spot-T4 quota of 1, use one job with --topics 206,201,202
-# (machineType n1-standard-8, acceleratorType NVIDIA_TESLA_T4). The work directory holds in/ from `cull crossenc-prep`;
-# Vertex mounts the bucket at /gcs/<bucket>. Delete in/texts.parquet when the jobs finish.
+# Vertex AI custom job for contender 3.
+#   gcloud ai custom-jobs create --project <project> --region us-central1 --display-name cull-crossenc --config vertex/job.yaml
+# Replace <image>, <sha> and <bucket>. The work directory holds in/ from `cull crossenc-prep`;
+# Vertex mounts the bucket at /gcs/<bucket>. Delete in/texts.parquet when the job finishes.
+#
+# This is the spec that produced the recorded scores (2026-12-02): one spot n1-standard-8 with
+# one NVIDIA T4, all three requests in one job (--topics 206,201,202), because the project's
+# spot-T4 quota was 1.
+#
+# Alternative, one job per request on an L4 (run the three at once if quota allows): replace
+# machineSpec with
+#      machineType: g2-standard-8
+#      acceleratorType: NVIDIA_L4
+#      acceleratorCount: 1
+# and the --topics value with one request (206, 201 or 202), and give each job its own display name.
 workerPoolSpecs:
   - machineSpec:
-      machineType: g2-standard-8
-      acceleratorType: NVIDIA_L4
+      machineType: n1-standard-8
+      acceleratorType: NVIDIA_TESLA_T4
       acceleratorCount: 1
     replicaCount: 1
     diskSpec:
@@ -17,6 +27,6 @@ workerPoolSpecs:
       env:
         - name: CULL_GIT_SHA   # the commit the image was built from; keys the CV cache
           value: <sha>
-      args: ["crossenc-run", "--work", "/gcs/<bucket>/work", "--device", "cuda", "--revision", "233902d25c440f23af6f7d6e94d2946bac0bee0a", "--topics", "<topic>"]
+      args: ["crossenc-run", "--work", "/gcs/<bucket>/work", "--device", "cuda", "--revision", "233902d25c440f23af6f7d6e94d2946bac0bee0a", "--topics", "206,201,202"]
 scheduling:
   strategy: SPOT

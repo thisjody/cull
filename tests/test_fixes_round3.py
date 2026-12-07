@@ -470,3 +470,16 @@ def test_frozen_bands_record_fsyncs_its_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "fsync", spy)
     H.freeze_config(tmp_path / "bands.json")
     assert dirs
+
+
+def test_refreezing_refuses_a_tampered_record(tmp_path):
+    """freeze_config's own check (hybrid-freeze run again), apart from check_frozen's."""
+    from cull import hybrid as H
+
+    p = tmp_path / "bands.json"
+    H.freeze_config(p)
+    rec = json.loads(p.read_text())
+    rec["config"]["cut"] = 19_999
+    p.write_text(json.dumps(rec))
+    with pytest.raises(RuntimeError, match="differs"):
+        H.freeze_config(p)

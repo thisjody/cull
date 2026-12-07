@@ -15,19 +15,17 @@ Properties (VERIFICATION_PLAN row c):
    at least 10 weights). The estimator smooths estimated ranks around the cut, so
    relevance concentrated near the cut biases it. The counterexamples are pinned
    below as strict xfails; VERIFICATION.md records the runs.
-4. recall@k is in [0, 1] (to within 1e-12; the division can land one ulp above 1),
+4. recall@k is in [0, 1] (the estimator clamps the one-ulp overshoot of its division),
    or NaN when the sample holds no relevant document; it never decreases as k grows.
 5. The paired difference's point is recall_A - recall_B; its interval is the
    percentile interval of recall_A - recall_B on the SAME resamples; its verdict comes
    from the interval; and each replicate's recall equals a brute-force expansion of
-   that resample, except where a copy's estimated rank equals k exactly (strict xfail).
+   that resample (ranks compared with the budget as the estimator does, k(1 + TIE_RTOL)).
 
 Known limits, pinned as strict xfails (each must keep failing):
 - a budget below one judged document's weight finds nothing;
 - with few relevant documents near the cut, the estimate is biased low;
-- with relevant documents packed just above the cut, the estimate is biased low;
-- at an exact float tie of an estimated rank with k, the copy-count path (paired
-  bootstrap) and the sorted path (single bootstrap) can disagree by one copy.
+- with relevant documents packed just above the cut, the estimate is biased low.
 
 The counted gate run uses `--hypothesis-profile=gate` (2,000 examples per property).
 The default profile keeps CI quick.
@@ -84,7 +82,7 @@ def lakes(draw, min_frac=0.25, min_rel=5):
 def true_recall(lake, k):
     """Brute force: rank the whole collection, count relevant documents in the top k."""
     order = sorted(range(len(lake["rel"])), key=lambda i: (-lake["scores"][i], lake["docids"][i]))
-    top = order[: int(np.floor(k))]
+    top = order[: int(np.floor(k + E.TIE_RTOL * max(k, 1.0)))]  # the budget as the estimator reads it
     return lake["rel"][top].sum() / lake["rel"].sum()
 
 
@@ -212,12 +210,12 @@ def test_recall_in_unit_interval_and_monotone_in_k(lake, ks):
         assert all(np.isnan(v) for v in vals)
         return
     for v in vals:
-        assert -ULP <= v <= 1.0 + ULP
+        assert 0.0 <= v <= 1.0  # clamped
     for a, b in zip(vals, vals[1:]):
         assert b >= a - ULP
     # The bootstrap's interval obeys the same bounds.
     e = E.bootstrap_recall(s, sc, k=ks[-1], reps=20, seed=1)
-    assert (-ULP <= e.lo <= e.hi <= 1.0 + ULP) or (np.isnan(e.lo) and np.isnan(e.hi))
+    assert (0.0 <= e.lo <= e.hi <= 1.0) or (np.isnan(e.lo) and np.isnan(e.hi))
 
 
 # ---------------------------------------------------------------- 5. paired difference on identical resamples
@@ -232,10 +230,12 @@ def _expanded(sample, scores, count_row, k):
     rel = sample.rel[idx]
     r = float(np.sum(w * rel))
     est = np.cumsum(w)
-    tie = bool(np.isclose(est, k, rtol=0, atol=1e-9).any())
+    budget = k + E.TIE_RTOL * max(k, 1.0)
+    # Rounding of two different sums can split a rank that sits on the budget itself.
+    tie = bool(np.isclose(est, budget, rtol=0, atol=1e-9).any())
     if r <= 0:
         return float("nan"), tie
-    inside = est <= k
+    inside = est <= budget
     return float(np.sum(w[inside] * rel[inside]) / r), tie
 
 
@@ -254,8 +254,7 @@ def test_paired_difference_is_the_difference_on_identical_resamples(lake, seed, 
     counts = E.resample_counts(s.stratum, reps, np.random.default_rng(seed))
     ra = E.replicate_recalls(s, sc_a, counts, k)
     rb = E.replicate_recalls(s, sc_b, counts, k)
-    # Each replicate's recall equals the brute-force expansion, except at an exact tie of an
-    # estimated rank with k (the known limit pinned below).
+    # Each replicate's recall equals the brute-force expansion (exact ties with k count as inside).
     for r in range(reps):
         for got, sc in ((ra[r], sc_a), (rb[r], sc_b)):
             want, tie = _expanded(s, sc, counts[r], k)
@@ -275,8 +274,7 @@ def test_paired_difference_is_the_difference_on_identical_resamples(lake, seed, 
     assert z.diff == 0 and (z.reps_used == 0 or (z.lo == 0 and z.hi == 0)) and z.verdict == "tie"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known limit: at an exact float tie of an estimated rank with k, copy counts drop one copy")
-def test_known_limit_copy_counts_at_an_exact_tie_with_k():
+def test_copy_counts_and_sorted_copies_agree_at_an_exact_tie_with_k():
     # Two copies of a weight-7/3 document, then three of a relevant weight-7/3 document; k = 7.
     # Sorted: the relevant document's first copy sits at estimated rank 7.0, inside the budget.
     w = np.array([7 / 3, 7 / 3])

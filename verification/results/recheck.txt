@@ -1,0 +1,27 @@
+== recheck 2026-12-07T22:40:00Z sha 31c66c0
+compare exit 0
+2
+compare.json: 1513 numbers compared, max abs difference 3.33e-16, 92 differing entries
+   .paired.claude - bm25.topics.201.diff: 5.55e-17
+   .paired.claude - crossenc-mean.topics.201.diff: 1.11e-16
+   .paired.claude - crossenc-mean.topics.206.diff: 5.55e-17
+   .paired.claude - linear.topics.201.diff: 1.11e-16
+   .paired.crossenc-first - linear.topics.201.diff: 1.11e-16
+   .paired.crossenc-first - linear.topics.206.diff: 5.55e-17
+   .paired.crossenc-mean - bm25.topics.201.diff: 1.67e-16
+   .paired.crossenc-mean - bm25.topics.206.diff: 5.55e-17
+   .paired.crossenc-mean - crossenc-first.topics.201.diff: 1.11e-16
+   .paired.crossenc-mean - linear.topics.201.diff: 2.22e-16
+   .paired.crossenc-mean - linear.topics.206.diff: 5.55e-17
+   .paired.crossenc-seed0 - bm25.topics.201.diff: 5.55e-17
+   .paired.crossenc-seed0 - linear.topics.201.diff: 1.11e-16
+   .paired.crossenc-seed1 - bm25.topics.201.diff: 5.55e-17
+   .paired.crossenc-seed1 - linear.topics.201.diff: 1.11e-16
+   .paired.crossenc-seed2 - bm25.topics.201.diff: 5.55e-17
+   .paired.crossenc-seed2 - linear.topics.201.diff: 1.11e-16
+   .paired.crossenc-seed3 - bm25.topics.201.diff: 5.55e-17
+   .paired.crossenc-seed3 - bm25.topics.206.diff: 5.55e-17
+   .paired.crossenc-seed3 - linear.topics.201.diff: 1.11e-16
+coverage-sim exit 0
+coverage_sim.json: 85 numbers compared, max abs difference 0, 0 differing entries
+== recheck done

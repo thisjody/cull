@@ -1,5 +1,71 @@
 # Row c: property test of the estimator, counted run (--hypothesis-profile=gate, 2,000 examples, --hypothesis-seed=0)
 
+Round 3 (this run): 31c66c0. src/cull/estimator.py, tests/test_property_estimator.py and tests/conftest.py
+are byte-identical at d46b13d, the tested commit. The estimator now compares every estimated rank with
+k(1 + 1e-12) through one function and clamps recall to [0, 1]; the exact-tie case that was a strict xfail
+is a plain test and passes. Four properties pass at 2,000 examples each; the three remaining strict xfails
+are the recall-bias counterexamples and the budget below one weight.
+
+Row c as planned ("the weighted estimator is unbiased within tolerance vs a brute-force truth"): FAIL,
+unchanged from 4429eb7 (history below). The unbiasedness claim is cut.
+
+----- log of the round-3 run -----
+== property 2026-12-07T22:40:00Z sha 31c66c0
+============================= test session starts ==============================
+platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: ~/scratch/cull-fix/final-31c66c0
+configfile: pyproject.toml
+plugins: hypothesis-6.170.27, anyio-4.16.0
+collected 8 items
+
+tests/test_property_estimator.py ..xxx...                                [100%]
+============================ Hypothesis Statistics =============================
+
+tests/test_property_estimator.py::test_full_judgment_estimate_equals_brute_force_truth:
+
+  - during generate phase (15.14 seconds):
+    - Typical runtimes: ~ 4-9 ms, of which ~ 0-1 ms in data generation
+    - 2000 passing, 0 failing, and 0 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+tests/test_property_estimator.py::test_r_hat_is_unbiased:
+
+  - during generate phase (2117.80 seconds):
+    - Typical runtimes: ~ 653-1450 ms, of which ~ 0-2 ms in data generation
+    - 2000 passing, 0 failing, and 0 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+tests/test_property_estimator.py::test_recall_in_unit_interval_and_monotone_in_k:
+
+  - during generate phase (18.31 seconds):
+    - Typical runtimes: ~ 1-11 ms, of which ~ 0-2 ms in data generation
+    - 2000 passing, 0 failing, and 204 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+tests/test_property_estimator.py::test_paired_difference_is_the_difference_on_identical_resamples:
+
+  - during generate phase (42.25 seconds):
+    - Typical runtimes: ~ 5-41 ms, of which ~ 0-1 ms in data generation
+    - 2000 passing, 0 failing, and 0 invalid test cases
+
+  - Stopped because settings.max_examples=2000
+
+
+=========================== short test summary info ============================
+XFAIL tests/test_property_estimator.py::test_known_limit_budget_below_one_weight - known limit: a budget smaller than one judged document's weight finds nothing
+XFAIL tests/test_property_estimator.py::test_known_limit_relevant_documents_packed_at_the_cut - known limit: relevant documents packed just above the cut bias the estimate low
+XFAIL tests/test_property_estimator.py::test_known_limit_few_relevant_near_the_cut - known limit: few relevant documents near the cut bias the estimate low
+================== 5 passed, 3 xfailed in 2201.26s (0:36:41) ===================
+== property exit 0
+2026-12-07T23:16:43Z
+
+----- history (round 2, 4429eb7) -----
 Runs, in order (all on the box, Python 3.11.2):
 1. 7ed8369 tree + first draft (100 examples): "recall unbiased within 0.03" failed at k = 1 with weight 2
    (estimate 0.0, truth 0.2): a budget below one weight. Pinned as a strict xfail.

@@ -13,7 +13,8 @@ Properties (VERIFICATION_PLAN row c):
    five Monte Carlo standard errors) of the truth. As first written (any k, any
    lake) this does NOT hold; see VERIFICATION.md and the strict xfails below. The
    test here runs on a narrowed domain, chosen after those failures: budgets of at
-   least 10 times the largest weight and at least 40 relevant documents.
+   least 10 times the largest weight (kept off exact weight multiples, see the float
+   tie below) and at least 40 relevant documents.
 4. recall@k is in [0, 1] (to within 1e-12; the division can land one ulp above 1),
    or NaN when the sample holds no relevant document; it never decreases as k grows.
 5. The paired difference's point is recall_A - recall_B; its interval is the
@@ -53,10 +54,12 @@ ULP = 1e-12
 @st.composite
 def lakes(draw, min_frac=0.25, min_rel=5):
     """A synthetic collection: per stratum a size, a relevance rate and a judged fraction;
-    a contender's scores (signal + noise, sometimes rounded to force ties)."""
+    a contender's scores (signal + noise, sometimes rounded to force ties). The collection
+    holds at least 2 * min_rel documents and at least min_rel relevant ones."""
     n_strata = draw(st.integers(1, 4))
     strata = STRATA[:n_strata]
-    sizes = [draw(st.integers(20, 250)) for _ in strata]
+    lo = max(20, -(-2 * min_rel // n_strata))
+    sizes = [draw(st.integers(lo, max(lo, 250))) for _ in strata]
     rates = [draw(st.floats(0.0, 0.6)) for _ in strata]
     fracs = [draw(st.floats(min_frac, 1.0)) for _ in strata]
     signal = draw(st.floats(0.0, 4.0))
@@ -64,9 +67,8 @@ def lakes(draw, min_frac=0.25, min_rel=5):
     seed = draw(st.integers(0, 2**32 - 1))
     rng = np.random.default_rng(seed)
     rel = np.concatenate([(rng.random(n) < r).astype(np.int64) for n, r in zip(sizes, rates, strict=True)])
-    want = min(min_rel, len(rel))
-    if rel.sum() < want:  # top up to the minimum number of relevant documents
-        idx = rng.choice(np.flatnonzero(rel == 0), size=want - int(rel.sum()), replace=False)
+    if rel.sum() < min_rel:  # top up to the minimum number of relevant documents
+        idx = rng.choice(np.flatnonzero(rel == 0), size=min_rel - int(rel.sum()), replace=False)
         rel[idx] = 1
     stratum = np.concatenate([np.full(n, s, dtype=np.int64) for n, s in zip(sizes, strata, strict=True)])
     scores = signal * rel + rng.normal(size=len(rel))
@@ -165,8 +167,11 @@ def test_weighted_estimate_is_unbiased_within_tolerance_narrowed(lake):
     # Narrowed after the gate run found the two counterexamples pinned below: the budget
     # is at least 10 times the largest weight, and the collection holds at least 40
     # relevant documents. (Real use: k = 20,000, largest weight about 1,100, and R_hat
-    # between about 860 and 5,400 per request.)
-    k = max(lake["k"], 10 * max_weight(lake))
+    # between about 860 and 5,400 per request.) The budget is kept half a document off
+    # the lattice of weight multiples, where an estimated rank can equal k up to float
+    # rounding (the exact-tie limit pinned below); a whole-number k = 20,000 against the
+    # real, fractional weights is not on it.
+    k = max(lake["k"], 10 * max_weight(lake)) + 0.5
     vals, _ = mean_estimate(lake, k)
     if len(vals) < MC // 2:
         return  # most samples held no relevant document: recall is undefined there
@@ -180,7 +185,7 @@ def _lake(rel, n_judged, k):
                 judged_n={100: n_judged}, k=float(k), rng=np.random.default_rng(0))
 
 
-@pytest.mark.xfail(strict=True, reason="known limit: a budget smaller than one judged document's weight finds nothing")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known limit: a budget smaller than one judged document's weight finds nothing")
 def test_known_limit_budget_below_one_weight():
     # 20 documents, half judged (weight 2); the top-ranked document is relevant; k = 1.
     lake = _lake([1, 1, 0, 0, 0, 1, 0, 0, 0, 1] + [0] * 10, 10, 1)
@@ -188,7 +193,7 @@ def test_known_limit_budget_below_one_weight():
     assert within_tolerance(vals, true_recall(lake, 1.0))
 
 
-@pytest.mark.xfail(strict=True, reason="known limit: few relevant documents near the cut bias the estimate low")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known limit: few relevant documents near the cut bias the estimate low")
 def test_known_limit_few_relevant_near_the_cut():
     # 200 documents, half judged (weight 2); 5 relevant, one at true rank 20; k = 21 (> 10 weights).
     rel = np.zeros(200, dtype=np.int64)
@@ -274,7 +279,7 @@ def test_paired_difference_is_the_difference_on_identical_resamples(lake, seed, 
     assert z.diff == 0 and (z.reps_used == 0 or (z.lo == 0 and z.hi == 0)) and z.verdict == "tie"
 
 
-@pytest.mark.xfail(strict=True, reason="known limit: at an exact float tie of an estimated rank with k, copy counts drop one copy")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known limit: at an exact float tie of an estimated rank with k, copy counts drop one copy")
 def test_known_limit_copy_counts_at_an_exact_tie_with_k():
     # Two copies of a weight-7/3 document, then three of a relevant weight-7/3 document; k = 7.
     # Sorted: the relevant document's first copy sits at estimated rank 7.0, inside the budget.

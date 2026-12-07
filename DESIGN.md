@@ -310,11 +310,12 @@ CPU torch installed so the cross-encoder's leakage tests run.
   and a budget of at least 10 weights, a domain narrowed after these
   counterexamples were found (VERIFICATION.md);
   `tests/test_property_estimator.py` pins both as strict xfails.
-- The paired bootstrap counts copies with `floor((k - prev) / w)`; where a
-  copy's estimated rank equals k exactly in floating point, that can drop one
-  copy the single-contender bootstrap keeps (pinned as a strict xfail). With
-  the real weights an exact tie at k = 20,000 is not expected, but it is not
-  ruled out by the code.
+- Estimated ranks are compared with k in floating point. Where a document's
+  estimated rank equals k up to rounding, whether it counts depends on the
+  rounding: the single estimate uses `cumsum(w) <= k`, the paired bootstrap
+  `floor((k - prev) / w)`, and the two can disagree by one copy (pinned as a
+  strict xfail). With the real, fractional weights an exact tie at k = 20,000
+  is not expected, but the code does not rule it out.
 - The single-contender and paired intervals are nominal 95%: the coverage
   simulation found 64.8-93.6% (single) and 63.0-94.0% (paired) for
   2010-shaped rankings (README, Results).

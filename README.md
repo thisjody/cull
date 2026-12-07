@@ -163,9 +163,14 @@ uv run pytest                    # unit, leakage, property and synthetic smoke t
 uv run pytest -m data            # step-4 pass rules on the real data (needs CULL_DATA)
 ```
 
-Without `CULL_DATA`, the `data` tests skip themselves. The tests for the
-cross-encoder, MLflow and the Claude driver skip themselves unless their extras
-are installed; CI installs all of them (`.github/workflows/ci.yml`).
+The `data` tests run whenever `CULL_DATA` is set (so `uv run pytest` runs them
+too after the `export` above) and skip themselves otherwise. Two of them fail,
+and are kept failing on purpose: pass rule (b), written before any run, says
+the random fake's interval contains chance, and on 201 and 202 it does not
+(PREREGISTRATION.md, "The rule (b) story"; `test_b2` is the post-hoc rule).
+
+The tests for the cross-encoder, MLflow and the Claude driver skip themselves
+unless their extras are installed; CI installs all of them (`.github/workflows/ci.yml`).
 
 Results go to `$CULL_DATA/results/<contender>.json`, and per-document scores go
 to `$CULL_DATA/scores/`. Each scoring run is also logged to MLflow, in a SQLite

@@ -1,0 +1,25 @@
+# History secret scan and email-content grep, full history through e73257d (bundle of main), on the box
+# Output as printed; counts only, no matched text.
+
+
+
+history scan, 2026-12-07T22:21:25Z, bundle heads:
+  refs/heads/main e73257d
+commits in full history (git rev-list --all --count): 30
+tested sha e73257d is in main's history
+gitleaks 8.21.2 (release tarball sha256 5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba, matches the release's checksums file)
+INF 30 commits scanned.
+INF scan completed in 306ms
+INF no leaks found
+gitleaks findings in report: 0
+added lines across all commits: 8356
+positive control, added lines containing 'import': 381
+added lines containing 'From:': 1
+added lines containing 'Subject:': 1
+added lines containing '@enron.com' (any case): 1
+added lines containing any email-address pattern: 0
+
+The one added line each for 'From:', 'Subject:' and '@enron.com' is the same line, in e73257d's VERIFICATION.md,
+which names those patterns in describing this scan (located with git log -p; file and commit only).
+Earlier scans: 7ed8369's history and 857102a (27 commits) and 7f0d625: no leaks, every count 0.
+This file's own commit adds only this file.

@@ -117,3 +117,14 @@ def test_claude_scores_from_the_test_judgments(world, monkeypatch):
     res = json.loads((tmp / "results" / "claude.json").read_text())
     assert set(res["topics"]) == {"206", "201", "202"}
     assert res["calls"] == 60 and res["prompt_tokens_mean"] > 0
+
+
+def test_test_phase_refused_with_bands_frozen_but_the_heldout_set_unopened(world, monkeypatch):
+    """The held-out guard on its own: the bands are frozen, so only the vault check can refuse."""
+    tmp, calls = world
+    cli.main(["claude-run", "--phase", "tune", "--round", "0", "--workers", "2"])
+    cli.main(["hybrid-freeze"])
+    before = len(calls)
+    with pytest.raises(SystemExit, match="opens only after the held-out set was opened"):
+        cli.main(["claude-run", "--phase", "test", "--round", "0", "--past-usage-check", "--workers", "2"])
+    assert len(calls) == before  # no test document was sent

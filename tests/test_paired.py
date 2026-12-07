@@ -142,3 +142,16 @@ def test_bulk_bound_with_one_relevant_is_clopper_pearson():
     assert w["r_bulk"] == 1
     assert w["p_upper"] == pytest.approx(beta.ppf(0.95, 2, 99))
     assert w["p_upper"] > 1 / 100
+
+
+def test_paired_verdict_comes_from_the_interval_not_the_point():
+    """A nonzero point whose interval straddles 0 is a tie (Amendment 1's rule)."""
+    s = _sample()
+    seen = 0
+    for i in range(20):
+        p = E.paired_difference(s, E.random_scores(s, seed=100 + i), E.random_scores(s, seed=200 + i), k=5000, reps=200)
+        assert p.verdict == ("A" if p.lo > 0 else "B" if p.hi < 0 else "tie")
+        if p.diff != 0 and p.lo < 0 < p.hi:
+            assert p.verdict == "tie"
+            seen += 1
+    assert seen > 0  # the case this test exists for did occur

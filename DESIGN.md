@@ -220,7 +220,9 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   the 20,000 cut); the 10% band is ranks 1-68,559 (clipped at rank 1). Inside a
   band Claude's likelihood orders the documents, ties by the linear order;
   outside it the linear order stands. The bands are frozen by hash before any
-  test judgment, with the sha256 of the qrels file beside them. The hybrid reuses Claude-alone's test judgments.
+  test judgment, with the sha256 of the qrels file beside them; `cull hybrid`
+  refuses qrels that differ from that digest (a record frozen before the digest
+  existed still scores). The hybrid reuses Claude-alone's test judgments.
 
 - **`cull claude-scores`** turns the test judgments into Claude-alone's scores
   (the likelihood) and its recall@20k; it refuses while any scored document

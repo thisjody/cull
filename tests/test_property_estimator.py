@@ -9,12 +9,12 @@ is judged (drawn without replacement), and the estimator sees only those.
 Properties (VERIFICATION_PLAN row c):
 1. With every document judged, the estimate equals the brute-force truth exactly.
 2. R_hat is unbiased for the collection's relevant count.
-3. Over repeated stratified samples, the mean recall estimate is within 0.03 (plus
-   five Monte Carlo standard errors) of the truth. As first written (any k, any
-   lake) this does NOT hold; see VERIFICATION.md and the strict xfails below. The
-   test here runs on a narrowed domain, chosen after those failures: budgets of at
-   least 10 times the largest weight (kept off exact weight multiples, see the float
-   tie below) and at least 40 relevant documents.
+3. NOT CHECKED AS A PROPERTY: "the mean recall estimate is within 0.03 of the truth"
+   does not hold. It failed at 2,000 examples as first written, and again on a domain
+   narrowed after the first counterexamples (at least 40 relevant documents, budget
+   at least 10 weights). The estimator smooths estimated ranks around the cut, so
+   relevance concentrated near the cut biases it. The counterexamples are pinned
+   below as strict xfails; VERIFICATION.md records the runs.
 4. recall@k is in [0, 1] (to within 1e-12; the division can land one ulp above 1),
    or NaN when the sample holds no relevant document; it never decreases as k grows.
 5. The paired difference's point is recall_A - recall_B; its interval is the
@@ -25,6 +25,7 @@ Properties (VERIFICATION_PLAN row c):
 Known limits, pinned as strict xfails (each must keep failing):
 - a budget below one judged document's weight finds nothing;
 - with few relevant documents near the cut, the estimate is biased low;
+- with relevant documents packed just above the cut, the estimate is biased low;
 - at an exact float tie of an estimated rank with k, the copy-count path (paired
   bootstrap) and the sorted path (single bootstrap) can disagree by one copy.
 
@@ -116,12 +117,12 @@ MC = 200
 BIAS_TOL = 0.03
 
 
-def mean_estimate(lake, k):
-    """recall@k and R_hat over MC stratified samples (NaN recalls dropped)."""
+def mean_estimate(lake, k, mc=None):
+    """recall@k and R_hat over mc (default MC) stratified samples (NaN recalls dropped)."""
     rng = lake["rng"]
     vals = []
     r_hats = []
-    for _ in range(MC):
+    for _ in range(mc or MC):
         s, sc = draw_sample(lake, rng)
         r_hats.append(s.r_hat)
         v = E.recall_at_k(s, sc, k)
@@ -158,24 +159,7 @@ def test_r_hat_is_unbiased(lake):
     assert abs(np.mean(r_hats) - lake["rel"].sum()) <= 5 * se + 1e-9
 
 
-# ---------------------------------------------------------------- 3. recall unbiased within tolerance (narrowed)
-
-
-@PROP
-@given(lakes(min_rel=40))
-def test_weighted_estimate_is_unbiased_within_tolerance_narrowed(lake):
-    # Narrowed after the gate run found the two counterexamples pinned below: the budget
-    # is at least 10 times the largest weight, and the collection holds at least 40
-    # relevant documents. (Real use: k = 20,000, largest weight about 1,100, and R_hat
-    # between about 860 and 5,400 per request.) The budget is kept half a document off
-    # the lattice of weight multiples, where an estimated rank can equal k up to float
-    # rounding (the exact-tie limit pinned below); a whole-number k = 20,000 against the
-    # real, fractional weights is not on it.
-    k = max(lake["k"], 10 * max_weight(lake)) + 0.5
-    vals, _ = mean_estimate(lake, k)
-    if len(vals) < MC // 2:
-        return  # most samples held no relevant document: recall is undefined there
-    assert within_tolerance(vals, true_recall(lake, k)), (vals.mean(), true_recall(lake, k))
+# ---------------------------------------------------------------- 3. recall is not unbiased: the counterexamples
 
 
 def _lake(rel, n_judged, k):
@@ -191,6 +175,18 @@ def test_known_limit_budget_below_one_weight():
     lake = _lake([1, 1, 0, 0, 0, 1, 0, 0, 0, 1] + [0] * 10, 10, 1)
     vals, _ = mean_estimate(lake, 1.0)
     assert within_tolerance(vals, true_recall(lake, 1.0))
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known limit: relevant documents packed just above the cut bias the estimate low")
+def test_known_limit_relevant_documents_packed_at_the_cut():
+    # The shape of the gate run's counterexample to the narrowed property: 236 documents,
+    # 59 judged (weight 4), 40 relevant at true ranks 1-37, 39, 40 and 55;
+    # k = 40.5 (10 weights). True recall 0.975.
+    rel = np.zeros(236, dtype=np.int64)
+    rel[list(range(37)) + [38, 39, 54]] = 1
+    lake = _lake(rel, 59, 40.5)
+    vals, _ = mean_estimate(lake, 40.5, mc=2000)  # expectation about 0.909: a 0.066 bias
+    assert within_tolerance(vals, true_recall(lake, 40.5)), (vals.mean(), true_recall(lake, 40.5))
 
 
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="known limit: few relevant documents near the cut bias the estimate low")

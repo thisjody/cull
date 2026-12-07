@@ -273,12 +273,10 @@ its pilot ids.
 - `test_property_estimator.py` (hypothesis; `--hypothesis-profile=gate` runs
   2,000 examples each): on synthetic collections with known truth, the estimate
   equals a brute-force recall when every document is judged; R_hat is unbiased;
-  the mean estimate over repeated stratified samples is within 0.03 (plus five
-  Monte Carlo standard errors) of the truth for budgets of at least 10 times the
-  largest weight; recall is in [0, 1] and never falls as k grows; the paired
-  difference is the difference of recalls on the same resamples, each checked
-  against a brute-force expansion, and its verdict comes from the interval. A
-  budget below one judged document's weight is a known limit (strict xfail).
+  recall is in [0, 1] and never falls as k grows; the paired difference is the
+  difference of recalls on the same resamples, each checked against a
+  brute-force expansion, and its verdict comes from the interval. Recall itself
+  is not unbiased; four known limits are pinned as strict xfails (Known limits).
 - `test_compare.py`: what `compare` hashes, when H1 is read, the Claude and
   hybrid pairs, and the H2 and H3 readings recomputed from their own rules.
 - `test_hybrid.py`: the band numbers, the hybrid order restricted to a sample
@@ -302,14 +300,16 @@ CPU torch installed so the cross-encoder's leakage tests run.
 - An estimated rank moves in steps of a judged document's weight, so recall at
   a budget near one weight is coarse (a budget below one weight can find
   nothing). At k = 20,000 the largest weight is about 1,100.
-- recall@k is a ratio with estimated ranks, so it is not unbiased in general:
-  with few relevant documents and one near the cut it runs low (a synthetic
-  case, 5 relevant documents among 200, half judged, k = 21: mean estimate
-  0.103 over 200 samples against a true 0.200). The property test checks it
-  within 0.03 of the truth only on lakes with at least 40 relevant documents
-  and a budget of at least 10 weights, a domain narrowed after these
-  counterexamples were found (VERIFICATION.md);
-  `tests/test_property_estimator.py` pins both as strict xfails.
+- recall@k is a ratio with estimated ranks, so it is not unbiased: estimated
+  ranks smear documents across the cut, and relevance concentrated near the
+  cut pulls the estimate low. Synthetic cases, mean over stratified samples:
+  5 relevant among 200 documents, half judged, k = 21: 0.103 against a true
+  0.200 (200 samples); 40 relevant among 236, a quarter judged, 39 of them
+  ranked at or just above k = 40.5: 0.909 against 0.975 (2,000 samples). A Hypothesis property asking for the mean
+  within 0.03 of the truth failed at 2,000 examples, also on a domain narrowed
+  after the first failures (VERIFICATION.md); the counterexamples are pinned
+  as strict xfails in `tests/test_property_estimator.py`. The coverage
+  simulation (below) is the evidence for the real strata.
 - Estimated ranks are compared with k in floating point. Where a document's
   estimated rank equals k up to rounding, whether it counts depends on the
   rounding: the single estimate uses `cumsum(w) <= k`, the paired bootstrap

@@ -82,8 +82,8 @@ sizes and known truth (`cull coverage-sim`, 500 lakes per cell,
 contained the true recall in 92.6-96.0% of lakes for rankings unlike the 2010
 pools, but only in 64.8-93.6% for rankings shaped like the 2010 systems (which
 drew the pools), and the paired intervals in 63.0-94.0%. Read the verdicts with
-that in mind. DESIGN.md (Known limits) lists what else the estimator gets
-wrong.
+that in mind. The point estimate itself is not unbiased: where relevant
+documents crowd the cut it runs low (DESIGN.md, Known limits).
 
 The estimator agrees with NIST's toolkit on the full BM25 ranking to within
 0.012 recall on each request (`$CULL_DATA/results/nist_check.json`: NIST 0.617, 0.498,

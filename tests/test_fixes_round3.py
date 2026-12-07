@@ -213,6 +213,22 @@ def test_heldout_rerun_recovers_labels_lost_after_an_open(cworld):
     assert json.loads(lpath.read_text()) == full
 
 
+def test_heldout_label_recovery_refuses_a_tampered_vault_file(cworld):
+    from cull import cli
+
+    tmp, state = cworld
+    _through_heldout(cli)
+    lpath = tmp / "judge" / "heldout_labels_r0.json"
+    lpath.unlink()
+    f = next((tmp / "judge" / "vault-201").glob("gen-*/heldout.json"))
+    rec = json.loads(f.read_text())
+    k0 = sorted(rec["labels"])[0]
+    rec["labels"][k0] = not rec["labels"][k0]
+    f.write_text(json.dumps(rec))
+    with pytest.raises(SystemExit, match="sealed hashes"):
+        cli.main(["claude-run", "--phase", "heldout", "--round", "0"])
+
+
 def test_heldout_labels_are_written_atomically(cworld, monkeypatch):
     from cull import cli
 

@@ -130,11 +130,17 @@ def _write_atomic(p: Path, text: str) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, p)
+    fd = os.open(p.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
-def check_frozen(path, qrels=None) -> str:
+def check_frozen(path, qrels=None, require_digest: bool = True) -> str:
     """The frozen config's hash, after checking it matches this code's bands. With `qrels`,
-    also check the record holds that file's sha256 (refusing a record frozen without one)."""
+    also check the record's qrels sha256 against that file; a record frozen without one is
+    refused, unless `require_digest` is False (scoring runs recorded before the digest existed)."""
     p = Path(path)
     if not p.exists():
         raise RuntimeError("hybrid bands are not frozen: run `cull hybrid-freeze` before any test judgment")
@@ -144,12 +150,12 @@ def check_frozen(path, qrels=None) -> str:
         raise RuntimeError("the frozen hybrid config differs from this code's")
     if qrels is not None:
         want = stored.get("qrels_sha256")
-        if want is None:
+        if want is None and require_digest:
             raise RuntimeError("the frozen hybrid record holds no qrels digest (frozen by an earlier version): "
                                "re-freeze with `cull hybrid-freeze`, which is allowed only before any test judgment")
-        if want != _sha256(qrels):
+        if want is not None and want != _sha256(qrels):
             raise RuntimeError("the qrels file differs from the one the hybrid bands were frozen with "
-                               f"({len(Path(qrels).read_bytes().splitlines())} lines now); the test phase will not run")
+                               f"({len(Path(qrels).read_bytes().splitlines())} lines now); refusing to run")
     return h
 
 

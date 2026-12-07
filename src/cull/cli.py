@@ -1111,7 +1111,10 @@ def cmd_hybrid(args) -> None:
 
     p = _paths()
     jroot = p["dir"] / "judge"
-    bh = hybrid.check_frozen(jroot / "hybrid_bands.json")
+    try:  # the qrels must be the ones frozen with the bands, when the record holds their digest
+        bh = hybrid.check_frozen(jroot / "hybrid_bands.json", qrels=p["qrels"], require_digest=False)
+    except RuntimeError as e:
+        raise SystemExit(str(e)) from None
     qrels = D.read_qrels(p["qrels"])
     seed = D.read_seed(p["seed"])
     samples = _samples(qrels, seed)

@@ -323,6 +323,8 @@ def judge_one(system: str, text: str, runner: Runner | None = None, expected_mod
 
 _FIELDS = {f.name for f in fields(Judgment)}
 LIMIT_KINDS = ("rate_limit", "usage_limit", "429", "529", "overloaded")
+# Errors that will repeat on every remaining call until someone acts: limits, and a failed login.
+STOP_KINDS = (*LIMIT_KINDS, "auth")
 
 
 def load_judgments(path) -> dict[str, Judgment]:
@@ -358,9 +360,9 @@ def judge_many(
     With `path`, every judgment is appended and fsynced as it lands, and keys that
     already have an error-free judgment there are skipped, so a rerun resumes.
     Keys whose last judgment was an error are tried again. `max_new` caps the calls
-    made by this invocation. After `abort_after_limit_errors` consecutive rate- or
-    usage-limit errors the remaining jobs are not sent (info["aborted"] is True), so
-    a limit never burns through the queue. Returns ({key: judgment}, {"new_calls",
+    made by this invocation. After `abort_after_limit_errors` consecutive rate-limit,
+    usage-limit or authentication errors the remaining jobs are not sent
+    (info["aborted"] is True), so a limit or a lapsed login never burns through the queue. Returns ({key: judgment}, {"new_calls",
     "wall_s", "aborted"}).
     """
     done = load_judgments(path) if path is not None else {}
@@ -390,7 +392,7 @@ def judge_many(
         with lock:
             results[key] = j
             count["n"] += 1
-            if j.error and any(k in j.error for k in LIMIT_KINDS):
+            if j.error and any(k in j.error for k in STOP_KINDS):
                 count["limit_run"] += 1
                 if count["limit_run"] >= abort_after_limit_errors:
                     stop.set()
@@ -410,7 +412,7 @@ def judge_many(
         if fh is not None:
             fh.close()
     if stop.is_set():
-        log(f"stopped after {abort_after_limit_errors} limit errors in a row")
+        log(f"stopped after {abort_after_limit_errors} limit or auth errors in a row")
     return results, {"new_calls": count["sent"], "wall_s": time.monotonic() - t0, "aborted": stop.is_set()}
 
 

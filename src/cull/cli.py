@@ -957,7 +957,7 @@ def cmd_claude_run(args) -> None:
     jobs = [(i, systems[int(i.split(":", 1)[0])], texts[i]) for i in ids]
     max_new = None
     if args.phase == "test" and not args.past_usage_check:
-        already = len(J.load_judgments(jpath))
+        already = sum(j.error is None for j in J.load_judgments(jpath).values())  # error records don't count
         max_new = max(0, TEST_USAGE_CHECK_CALLS - already)
     params = {"contender": f"claude-{args.phase}", **J.PARAMS, "round": args.round, "config_hash": ch, "workers": args.workers,
               "claude_cli": _claude_cli_version(), "window_tokenizer_revision": tok_rev, "rubric_sha256": J.sha256(rubric),
@@ -970,7 +970,7 @@ def cmd_claude_run(args) -> None:
             mlflow.set_tag(f"vault_manifest.{t}", vaults[t]["manifest_hash"])
             mlflow.set_tag(f"system_prompt_sha256.{t}", J.sha256(systems[t]))
         res, info = J.judge_many(jobs, jpath, args.workers, max_new=max_new)
-        # One retry pass for calls that ended in an error, unless a rate or usage limit stopped the run.
+        # One retry pass for calls that ended in an error, unless a limit or auth failure stopped the run.
         if max_new is None and not info["aborted"] and any(res[i].error for i in ids if i in res):
             res, info2 = J.judge_many(jobs, jpath, args.workers)
             info["new_calls"] += info2["new_calls"]
@@ -1004,7 +1004,8 @@ def cmd_claude_run(args) -> None:
         if labels is not None:
             out["agreement"] = J.agreement_by_request(judged, labels)
             out["selection_key"] = J.selection_key(out["agreement"])
-        if args.phase == "test" and len(J.load_judgments(jpath)) < len(ids) and not args.past_usage_check:
+        done_ok = sum(j.error is None for j in J.load_judgments(jpath).values())
+        if args.phase == "test" and done_ok < len(ids) and not args.past_usage_check:
             print("== usage-check", flush=True)
             out["paused_at_usage_check"] = True
         out["items_without_judgment"] = sum(i not in judged or judged[i].error is not None for i in ids)
@@ -1019,7 +1020,7 @@ def cmd_claude_run(args) -> None:
     if out.get("paused_at_usage_check"):
         raise SystemExit(3)  # stage.sh logs "exit 3", not "done": resume with --past-usage-check
     if out["stopped_on_limit_errors"]:
-        raise SystemExit(4)  # a rate or usage limit: rerun later, it resumes
+        raise SystemExit(4)  # a rate or usage limit, or a failed login: fix or wait, rerun, it resumes
     if out["items_without_judgment"]:
         raise SystemExit(5)  # errors remain after the retry: rerun, it retries only those
 

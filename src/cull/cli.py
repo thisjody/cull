@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -355,6 +356,9 @@ def cmd_compare(args) -> None:
     seed = D.read_seed(p["seed"])
     samples = _samples(qrels, seed)
     sc = {n: v for n in SINGLE if (v := _load_scores(n, samples)) is not None}
+    skipped = [n for n in SINGLE if n not in sc]
+    if skipped:  # a note, not an error: compare reads whatever has been scored so far
+        print(f"compare: no saved scores for {', '.join(skipped)}; skipped", file=sys.stderr)
     seeds_run = [n for n in CROSSENC_SEEDS if n in sc]
     runs = {n: {t: v[t][None, :] for t in D.TOPICS} for n, v in sc.items()}
     if seeds_run:

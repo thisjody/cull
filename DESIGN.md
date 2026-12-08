@@ -181,9 +181,11 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     skips keys with an error-free judgment and retries the rest; a failed call is
     recorded as an error category and the run goes on; after 8 rate-limit,
     usage-limit or authentication errors in a row the queue stops. An
-    authentication error is an API status of 401 or 403, or the CLI's own
-    words for a failed login ("Invalid API key", "Please run /login", "Not
-    logged in", unauthorized, forbidden, auth).
+    authentication error is an API status of 401 or 403 (structured, or as
+    "API Error: 401"/"status 403" in the error text), or the CLI's own words for a failed
+    login ("Invalid API key", "/login", "Not logged in", unauthorized,
+    forbidden, auth); a message that also names a rate or usage limit counts
+    as the limit.
   - **Sealed split (judge-kit, pinned commit).** Per request, the 0/1 seed
     documents split 60/40 into tune and held-out (seed 1, stratified by label);
     the held-out ids are sealed by hash before any prompt runs. A rerun checks
@@ -202,7 +204,8 @@ All settings were fixed before scoring, and nothing was tuned on test results.
       N's rubric; rounds 1-3 are recorded as judge-kit tuning rounds. Agreement,
       recall, specificity (Wilson), kappa and AUC per request.
     - `--phase heldout --round N`: refuses while any tuning round was started
-      (its judgments file exists) without a results file, has documents
+      (its judgments file exists) without a results file that parses (results
+      files are written atomically), has documents
       without a judgment, or has results recorded for a config other than that
       round's current one; and any N but the pre-registered pick
       (best mean per-request balanced accuracy, ties to the earlier round);

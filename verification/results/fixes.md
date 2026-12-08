@@ -201,3 +201,72 @@ Green (`tests/test_fixes_round4.py` on `f716026`):
 ```
 26 passed, 1 warning in 89.92s (0:01:29)
 ```
+
+# Round 5: fixes from the fifth review round, each with its test shown red, then green
+
+Source: a blind whole-tree review of `d4cb9ac` (four findings, all in the Claude judging runner),
+then a desk review (bug scan; history and earlier rounds' findings; code comments and DESIGN) of
+the fix diff `62937f0..bc8b665`. Every test was committed before its fix (`c726a36`). Everything ran
+on the box (specter-lid, Debian 12, Python 3.11.2, uv 0.13.7), never on a laptop, with all four
+extras (`dev dense track claude`). The shipped tree on the box was checked against git each time
+(sha256 over every file, the same digest on both ends).
+
+**Red run:** the tests as committed in `c726a36` against `d4cb9ac`'s code (`git archive d4cb9ac`,
+`tests/` replaced from `c726a36`): 10 failed, 4 passed. The four that passed are guards for
+behavior that was already right (an unchanged config still resumes with no calls; held-out and
+test records without a hash still load and `claude-scores` still scores them; the CLI's JSON reply
+on a nonzero exit still reaches `parse_reply`; a completed tuning round is still in the ledger).
+**Green:** `tests/test_fixes_round5.py` on `bc8b665`: 14 passed. The full suite is in `suite.txt`.
+
+| # | Finding | Test (tests/test_fixes_round5.py) | Red on the old code | Fix |
+|---|---|---|---|---|
+| 1 | Judgment records did not carry the config hash: after an edit to a round's rubric, model or effort, `--phase tune --round N` made 0 calls and restamped `claude_tune_rN.json` with the new hash, so the held-out gate accepted a round judged under the old config | `test_tune_rerun_after_a_config_edit_judges_again`; `test_judgment_records_carry_the_config_hash`; `test_tune_records_without_a_hash_are_judged_again`; `test_load_judgments_filters_by_config_hash`; `test_tune_rerun_with_the_same_config_still_resumes` and `test_heldout_and_test_judgments_without_a_hash_still_load` (guards) | `assert (72 - 72) == 72` (no call after the edit, and none for unhashed records); no `config_hash` in the records; `TypeError` (no filter) | `962c4b6` |
+| 2 | `--phase heldout` stopped by a limit or failed login exited 1 (the "no judgment" message as the exit code), not 4; items left exited 1, not 5 | `test_heldout_stopped_by_a_limit_exits_4`; `test_heldout_with_items_left_without_judgment_exits_5` | `'48 held-out items have no judgment; ...' == 4`; `'16 held-out items ...' == 5` | `fba3900` |
+| 3 | A nonzero CLI exit with plain text on stdout was handed to `parse_reply` (`cli_output_not_json`), so a login failure printed on stdout never counted as auth | `test_login_failure_on_stdout_is_classified_as_auth`; `test_other_text_on_stdout_with_a_nonzero_exit_is_a_runner_error`; `test_a_json_reply_with_a_nonzero_exit_is_still_parsed` (guard) | `DID NOT RAISE RunnerError` (both) | `7956aac` |
+| 4 | `record_tune` wrote the round to the judge-kit ledger before the texts loaded and before the judgments file existed; a round that died there was in the ledger but invisible to the held-out gate (smaller of the two fixes offered: the judgments file is now created first, then the ledger record) | `test_a_tune_round_killed_after_the_ledger_record_blocks_the_heldout_check`; `test_a_tune_round_killed_loading_texts_is_not_in_the_ledger_unseen`; `test_a_completed_tune_round_is_still_in_the_ledger` (guard) | `DID NOT RAISE SystemExit` (the held-out set opened over round 0 alone); the ledger listed round 1 with no judgments file | `74ecac1` |
+
+Docs: DESIGN states the hash rule, the ledger order, the held-out exits 4 and 5 and the stdout+stderr
+classification (`bc8b665`); the README's suite counts (the evidence commit after `bc8b665`).
+
+**Effect on the recorded runs.** The recorded judgments files carry no hash. Held-out and test
+records without one still count (the vault ties those phases to one frozen config), so
+`claude-scores`, `hybrid` and `compare` read the recorded test judgments as before. A tuning round
+rerun on that data now judges every item again (new calls) instead of resuming: its records can't
+show which config judged them. The held-out phase on the recorded data had already finished.
+
+Desk-review items not changed, with the reason (no item scored 80 or more):
+- Classifying stdout and stderr together on a nonzero exit widens the input of `_kind`'s loose
+  substrings ("auth", "429", "timeout"), so a crash that prints such text on stdout could stop the
+  queue as a limit or login (reviewer confidence 35). The stop is visible (exit 4) and costs no
+  wrong result; before this fix the same text on stderr was already classified that way, and the
+  finding asked for exactly this classification.
+- The held-out phase writes no results file when it exits 4 or 5 (confidence 20): unchanged
+  behavior; nothing is opened, and the held-out gate reads only the tuning results files.
+- `claude-scores` and `hybrid` load the test judgments without the hash filter (confidence 25): the
+  test phase runs only for the config the vault was opened for, so the file holds one config.
+
+## Round 5 run summaries
+
+Red (tests as committed in `c726a36`, against `d4cb9ac`'s code):
+```
+PASSED tests/test_fixes_round5.py::test_tune_rerun_with_the_same_config_still_resumes
+PASSED tests/test_fixes_round5.py::test_heldout_and_test_judgments_without_a_hash_still_load
+PASSED tests/test_fixes_round5.py::test_a_json_reply_with_a_nonzero_exit_is_still_parsed
+PASSED tests/test_fixes_round5.py::test_a_completed_tune_round_is_still_in_the_ledger
+FAILED tests/test_fixes_round5.py::test_tune_rerun_after_a_config_edit_judges_again
+FAILED tests/test_fixes_round5.py::test_judgment_records_carry_the_config_hash
+FAILED tests/test_fixes_round5.py::test_tune_records_without_a_hash_are_judged_again
+FAILED tests/test_fixes_round5.py::test_load_judgments_filters_by_config_hash
+FAILED tests/test_fixes_round5.py::test_heldout_stopped_by_a_limit_exits_4 - ...
+FAILED tests/test_fixes_round5.py::test_heldout_with_items_left_without_judgment_exits_5
+FAILED tests/test_fixes_round5.py::test_login_failure_on_stdout_is_classified_as_auth
+FAILED tests/test_fixes_round5.py::test_other_text_on_stdout_with_a_nonzero_exit_is_a_runner_error
+FAILED tests/test_fixes_round5.py::test_a_tune_round_killed_after_the_ledger_record_blocks_the_heldout_check
+FAILED tests/test_fixes_round5.py::test_a_tune_round_killed_loading_texts_is_not_in_the_ledger_unseen
+10 failed, 4 passed, 1 warning in 77.89s (0:01:17)
+```
+
+Green (`tests/test_fixes_round5.py` on `bc8b665`):
+```
+14 passed, 1 warning in 83.79s (0:01:23)
+```

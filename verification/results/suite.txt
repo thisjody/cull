@@ -1,4 +1,4 @@
-== suite 2026-12-08T00:44:02Z sha d4cb9ac
+== suite 2026-12-08T01:31:37Z sha f7b00ef
 uv 0.13.7 (x86_64-unknown-linux-gnu)
 Python 3.11.2
 Linux 6.1.0-57-cloud-amd64
@@ -6,25 +6,26 @@ PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
 $ uv sync --extra dev --extra dense --extra track --extra claude; uv run pytest -p no:cacheprovider -rsxX  (CULL_DATA unset)
 ============================= test session starts ==============================
 platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/jodyNew/scratch/cull-fix4/final-d4cb9ac
+rootdir: /home/jodyNew/scratch/cull-fix5/final-f7b00ef
 configfile: pyproject.toml
 testpaths: tests
 plugins: hypothesis-6.170.27, anyio-4.16.0
-collected 185 items
+collected 199 items
 
 tests/test_chunking.py .....                                             [  2%]
-tests/test_claude_judge.py ...........................................   [ 25%]
-tests/test_claude_run.py ....                                            [ 28%]
-tests/test_compare.py .....                                              [ 30%]
-tests/test_coverage_sim.py ...                                           [ 32%]
-tests/test_crossenc.py .............                                     [ 39%]
-tests/test_estimator.py ..........                                       [ 44%]
-tests/test_fixes_round3.py ..........................                    [ 58%]
-tests/test_fixes_round4.py ..........................                    [ 72%]
-tests/test_formats.py ......                                             [ 76%]
-tests/test_hybrid.py ......                                              [ 79%]
-tests/test_leakage.py ....                                               [ 81%]
-tests/test_paired.py ...........                                         [ 87%]
+tests/test_claude_judge.py ...........................................   [ 24%]
+tests/test_claude_run.py ....                                            [ 26%]
+tests/test_compare.py .....                                              [ 28%]
+tests/test_coverage_sim.py ...                                           [ 30%]
+tests/test_crossenc.py .............                                     [ 36%]
+tests/test_estimator.py ..........                                       [ 41%]
+tests/test_fixes_round3.py ..........................                    [ 54%]
+tests/test_fixes_round4.py ..........................                    [ 67%]
+tests/test_fixes_round5.py ..............                                [ 74%]
+tests/test_formats.py ......                                             [ 77%]
+tests/test_hybrid.py ......                                              [ 80%]
+tests/test_leakage.py ....                                               [ 82%]
+tests/test_paired.py ...........                                         [ 88%]
 tests/test_pass_rules.py ssssssssssss                                    [ 94%]
 tests/test_property_estimator.py ..xxx...                                [ 98%]
 tests/test_smoke.py ..                                                   [ 99%]
@@ -32,7 +33,7 @@ tests/test_track.py .                                                    [100%]
 
 =============================== warnings summary ===============================
 tests/test_claude_run.py::test_tune_round_records_judge_kit_rounds_only_from_round_one
-  /home/jodyNew/scratch/cull-fix4/final-d4cb9ac/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
+  /home/jodyNew/scratch/cull-fix5/final-f7b00ef/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
     sqlalchemy.orm.configure_mappers()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -44,12 +45,43 @@ SKIPPED [3] tests/test_pass_rules.py:44: CULL_DATA with downloaded judgments not
 XFAIL tests/test_property_estimator.py::test_known_limit_budget_below_one_weight - known limit: a budget smaller than one judged document's weight finds nothing
 XFAIL tests/test_property_estimator.py::test_known_limit_relevant_documents_packed_at_the_cut - known limit: relevant documents packed just above the cut bias the estimate low
 XFAIL tests/test_property_estimator.py::test_known_limit_few_relevant_near_the_cut - known limit: few relevant documents near the cut bias the estimate low
-====== 170 passed, 12 skipped, 3 xfailed, 1 warning in 378.04s (0:06:18) =======
+====== 184 passed, 12 skipped, 3 xfailed, 1 warning in 393.90s (0:06:33) =======
 == suite exit 0
-2026-12-08T00:50:30Z
+2026-12-08T01:38:22Z
 
 == devtrack, same sha, a separate copy: the README's install line
 $ uv sync --extra dev --extra track; uv run pytest -p no:cacheprovider -rsxX  (CULL_DATA unset)
+============================= test session starts ==============================
+platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/jodyNew/scratch/cull-fix5/devtrack-f7b00ef
+configfile: pyproject.toml
+testpaths: tests
+plugins: hypothesis-6.170.27, anyio-4.16.0
+collected 139 items / 3 skipped
+
+tests/test_chunking.py .....                                             [  3%]
+tests/test_compare.py .....                                              [  7%]
+tests/test_coverage_sim.py ...                                           [  9%]
+tests/test_estimator.py ..........                                       [ 16%]
+tests/test_fixes_round3.py ...sssssssssss........ss..                    [ 35%]
+tests/test_fixes_round4.py sssssss.............ss....                    [ 53%]
+tests/test_fixes_round5.py sssss.ss...sss                                [ 64%]
+tests/test_formats.py ......                                             [ 68%]
+tests/test_hybrid.py ......                                              [ 72%]
+tests/test_leakage.py ....                                               [ 75%]
+tests/test_paired.py ...........                                         [ 83%]
+tests/test_pass_rules.py ssssssssssss                                    [ 92%]
+tests/test_property_estimator.py ..xxx...                                [ 97%]
+tests/test_smoke.py ..                                                   [ 99%]
+tests/test_track.py .                                                    [100%]
+
+=============================== warnings summary ===============================
+tests/test_compare.py::test_compare_hashes_every_score_file_it_reads
+  /home/jodyNew/scratch/cull-fix5/devtrack-f7b00ef/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
+    sqlalchemy.orm.configure_mappers()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
 SKIPPED [1] tests/test_claude_judge.py:13: could not import 'judge_kit': No module named 'judge_kit'
 SKIPPED [1] tests/test_claude_run.py:11: could not import 'judge_kit': No module named 'judge_kit'
 SKIPPED [1] tests/test_crossenc.py:16: could not import 'torch': No module named 'torch'
@@ -75,6 +107,16 @@ SKIPPED [1] tests/test_fixes_round4.py:120: could not import 'judge_kit': No mod
 SKIPPED [1] tests/test_fixes_round4.py:137: could not import 'judge_kit': No module named 'judge_kit'
 SKIPPED [1] tests/test_fixes_round4.py:248: could not import 'judge_kit': No module named 'judge_kit'
 SKIPPED [1] tests/test_fixes_round4.py:263: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:35: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:52: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:62: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:76: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:87: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:125: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:138: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:192: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:216: could not import 'judge_kit': No module named 'judge_kit'
+SKIPPED [1] tests/test_fixes_round5.py:233: could not import 'judge_kit': No module named 'judge_kit'
 SKIPPED [3] tests/test_pass_rules.py:56: CULL_DATA with downloaded judgments not available
 SKIPPED [3] tests/test_pass_rules.py:62: CULL_DATA with downloaded judgments not available
 SKIPPED [3] tests/test_pass_rules.py:68: CULL_DATA with downloaded judgments not available
@@ -82,5 +124,5 @@ SKIPPED [3] tests/test_pass_rules.py:44: CULL_DATA with downloaded judgments not
 XFAIL tests/test_property_estimator.py::test_known_limit_budget_below_one_weight - known limit: a budget smaller than one judged document's weight finds nothing
 XFAIL tests/test_property_estimator.py::test_known_limit_relevant_documents_packed_at_the_cut - known limit: relevant documents packed just above the cut bias the estimate low
 XFAIL tests/test_property_estimator.py::test_known_limit_few_relevant_near_the_cut - known limit: few relevant documents near the cut bias the estimate low
-======= 88 passed, 37 skipped, 3 xfailed, 1 warning in 191.02s (0:03:11) =======
+======= 92 passed, 47 skipped, 3 xfailed, 1 warning in 187.27s (0:03:07) =======
 == devtrack exit 0

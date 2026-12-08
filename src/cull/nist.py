@@ -1,8 +1,14 @@
 """Run NIST's TREC 2010 learning-task toolkit (dolegal10eval + calc1.c + calc2.c) on a run.
 
-The toolkit is used unmodified. It needs gcc and dos2unix; when dos2unix is
-missing, a shim (strip trailing CR) is put first on PATH. It writes scratch
-files to /tmp (/tmp/calc1, /tmp/calc2, /tmp/pre, /tmp/joined), as published.
+The three files must match the digests pinned in scripts/SHA256SUMS.expected,
+checked here before anything runs (refused if they differ or that file is
+missing). The published script writes scratch files to fixed /tmp paths
+(/tmp/calc1, /tmp/calc2, /tmp/pre, /tmp/joined, /tmp/summary), which another
+local user could plant; the copy run here has every "/tmp/" replaced by a
+private (0700) scratch directory inside the work directory, removed afterwards.
+The download in raw/ is never edited. The toolkit gets a minimal environment
+(PATH, HOME, LC_ALL=C, TMPDIR), not the caller's. It needs gcc and dos2unix;
+when dos2unix is missing, a shim (strip trailing CR) is put first on PATH.
 
 Run format (2010 learning-task guidelines, section 3):
     requestid Q0 docid rank estP runid
@@ -17,10 +23,12 @@ at the bottom of the ranking.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +36,38 @@ import numpy as np
 from cull.estimator import rank_order
 
 TOOLKIT_FILES = ("dolegal10eval", "calc1.c", "calc2.c")
+# The digests fetch.sh checks: <repo>/scripts/SHA256SUMS.expected (this file is <repo>/src/cull/nist.py).
+EXPECTED_SUMS = Path(__file__).resolve().parents[2] / "scripts" / "SHA256SUMS.expected"
+
+
+class ToolkitRefused(RuntimeError):
+    """NIST's toolkit was not run: its files don't match the pinned digests, or can't be checked."""
+
+
+def _verified_toolkit(toolkit_dir: str | Path) -> dict[str, bytes]:
+    """Each toolkit file's bytes, read once, checked against EXPECTED_SUMS. Raises ToolkitRefused."""
+    expected = Path(EXPECTED_SUMS)
+    if not expected.is_file():
+        raise ToolkitRefused(f"refusing to run NIST's toolkit: the pinned digests ({expected}) were not found")
+    want = {}
+    for line in expected.read_text().splitlines():
+        tok = line.split()
+        if len(tok) == 2:
+            want[tok[1]] = tok[0].lower()
+    out, bad = {}, []
+    for f in TOOLKIT_FILES:
+        p = Path(toolkit_dir) / f
+        data = p.read_bytes() if p.is_file() else None
+        if f not in want or data is None or hashlib.sha256(data).hexdigest() != want[f]:
+            bad.append(f)
+        else:
+            out[f] = data
+    if bad:
+        raise ToolkitRefused(
+            f"refusing to run NIST's toolkit: {len(bad)} of {len(TOOLKIT_FILES)} files do not match "
+            f"{expected.name}: {', '.join(bad)}"
+        )
+    return out
 
 
 def write_run(path: str | Path, runs: dict[int, tuple[np.ndarray, np.ndarray]], runid: str) -> None:
@@ -51,26 +91,43 @@ def write_run(path: str | Path, runs: dict[int, tuple[np.ndarray, np.ndarray]], 
 
 def run_toolkit(toolkit_dir: str | Path, qrels: str | Path, run: str | Path, workdir: str | Path) -> Path:
     """Run dolegal10eval in `workdir`. Returns the path of the .table file."""
+    files = _verified_toolkit(toolkit_dir)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
-    for f in TOOLKIT_FILES:
-        shutil.copy(Path(toolkit_dir) / f, workdir / f)
-    run_local = workdir / Path(run).name
-    if Path(run).resolve() != run_local.resolve():
-        shutil.copy(run, run_local)
-    env = dict(os.environ, LC_ALL="C")
-    if shutil.which("dos2unix") is None:
-        shim = workdir / "shim"
-        shim.mkdir(exist_ok=True)
-        (shim / "dos2unix").write_text("#!/bin/sh\nexec sed 's/\\r$//'\n")
-        (shim / "dos2unix").chmod(0o755)
-        env["PATH"] = f"{shim}:{env['PATH']}"
-    subprocess.run(
-        ["bash", "dolegal10eval", str(Path(qrels).resolve()), run_local.name],
-        cwd=workdir,
-        env=env,
-        check=True,
-    )
+    scratch = Path(tempfile.mkdtemp(prefix="scratch-", dir=workdir))  # mode 0700
+    try:
+        # The script runs with cwd=workdir, so a relative path names the private directory
+        # (mkdtemp's name is letters, digits and _ ; nothing for the shell to split or expand).
+        script = files["dolegal10eval"].replace(b"/tmp/", f"./{scratch.name}/".encode())
+        if b"/tmp" in script:
+            raise ToolkitRefused("refusing to run NIST's toolkit: /tmp is still named in the script after the rewrite")
+        files = {**files, "dolegal10eval": script}
+        for f in TOOLKIT_FILES:
+            (workdir / f).unlink(missing_ok=True)
+            (workdir / f).write_bytes(files[f])
+        run_local = workdir / Path(run).name
+        if Path(run).resolve() != run_local.resolve():
+            shutil.copy(run, run_local)
+        env = {
+            "PATH": os.environ.get("PATH", os.defpath),
+            "HOME": os.environ.get("HOME", str(workdir)),
+            "LC_ALL": "C",
+            "TMPDIR": str(scratch.resolve()),  # gcc's and sort's own temporary files
+        }
+        if shutil.which("dos2unix") is None:
+            shim = workdir / "shim"
+            shim.mkdir(exist_ok=True)
+            (shim / "dos2unix").write_text("#!/bin/sh\nexec sed 's/\\r$//'\n")
+            (shim / "dos2unix").chmod(0o755)
+            env["PATH"] = f"{shim}:{env['PATH']}"
+        subprocess.run(
+            ["bash", "dolegal10eval", str(Path(qrels).resolve()), run_local.name],
+            cwd=workdir,
+            env=env,
+            check=True,
+        )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     return workdir / (run_local.name + ".table")
 
 

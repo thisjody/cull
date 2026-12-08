@@ -104,6 +104,9 @@ assessor error, or the randomness in a contender's own training.
 judged relevant fraction among that stratum's documents in the top i by the
 true count of that stratum's documents in the top i. Ours has to estimate that
 count from the sample. The cross-check sends the same BM25 scores through both.
+The toolkit runs only if its three files match `scripts/SHA256SUMS.expected`;
+the copy that runs has its fixed `/tmp/` scratch paths pointed at a private
+(0700) directory inside the work directory, and gets a minimal environment.
 
 ## Contenders (`cull.contenders`)
 

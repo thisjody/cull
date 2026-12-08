@@ -240,3 +240,52 @@ def test_a_lapsed_login_stops_the_queue(tmp_path):
 def test_readme_gives_the_full_suite_command():
     readme = (ROOT / "README.md").read_text()
     assert "uv sync --extra dev --extra dense --extra track --extra claude" in readme
+
+
+# ---------------------------------------------------------------- desk review of the fix diff (c7aa417..4724fb4)
+
+
+def test_heldout_refuses_a_torn_tuning_results_file(cworld):
+    """A tune run killed while writing its results file: a clear refusal, not a traceback."""
+    from cull import cli
+
+    tmp, state = cworld
+    cli.main(["claude-run", "--phase", "tune", "--round", "0", "--workers", "2"])
+    f = tmp / "results" / "claude_tune_r0.json"
+    raw = f.read_bytes()
+    f.write_bytes(raw[: len(raw) // 2])
+    with pytest.raises(SystemExit) as e:
+        cli.main(["claude-run", "--phase", "heldout", "--round", "0", "--workers", "2"])
+    assert "round 0" in str(e.value.code)
+    assert _vault_state(tmp) == "sealed"
+
+
+def test_results_files_are_written_atomically(cworld, monkeypatch):
+    import os
+
+    from cull import cli
+
+    replaced = []
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (replaced.append(Path(b).name), real(a, b)))
+    cli.main(["claude-run", "--phase", "tune", "--round", "0", "--workers", "2"])
+    assert "claude_tune_r0.json" in replaced
+
+
+@pytest.mark.parametrize("text", ["TypeError at cli.js:403:12", "read 401 bytes", "line 403"])
+def test_a_bare_401_or_403_in_other_text_is_not_auth(text):
+    from cull.contenders import claude_judge as J
+
+    assert J._kind(text) == "other", text
+
+
+def test_fetch_writes_the_digests_even_when_they_do_not_match(tmp_path):
+    """The failing digests land in SHA256SUMS, not only on stdout: no stale file from an earlier run."""
+    scripts, data, raw, env = _fetch_env(tmp_path)
+    (data / "SHA256SUMS").write_text("stale\n")
+    (raw / "seed.csv").write_bytes(b"tampered\n")
+    r = _fetch(scripts, data, env)
+    assert r.returncode != 0
+    sums = (data / "SHA256SUMS").read_text()
+    want = hashlib.sha256(b"tampered\n").hexdigest()
+    assert f"{want}  seed.csv" in sums

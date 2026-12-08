@@ -919,8 +919,17 @@ def cmd_claude_run(args) -> None:
         keys = {}
         for n in range(4):
             f = p["results"] / f"claude_tune_r{n}.json"
+            started = (jroot / f"tune_r{n}.jsonl").exists()
+            if started and not f.exists():  # killed mid-run: the pick must not leave it out
+                raise SystemExit(f"tuning round {n} was started but has no results file: rerun "
+                                 f"`claude-run --phase tune --round {n}` (it resumes) before the held-out check")
             if f.exists():
                 rec = json.loads(f.read_text())
+                want = config_hash(J.judge_config(J.rubric_for_round(n), n))
+                if rec.get("config_hash") != want:
+                    raise SystemExit(f"tuning round {n}'s results are for another config (config_hash "
+                                     f"{rec.get('config_hash')!r}, round {n}'s config is {want}): rerun "
+                                     f"`claude-run --phase tune --round {n}` before the held-out check")
                 left = rec.get("items_without_judgment")
                 if left != 0:  # a partly judged round's key is not comparable with the others
                     raise SystemExit(f"tuning round {n} is not fully judged ({'unknown' if left is None else left} items "
@@ -1009,7 +1018,11 @@ def cmd_claude_run(args) -> None:
             out["agreement"] = J.agreement_by_request(judged, labels)
             out["selection_key"] = J.selection_key(out["agreement"])
         done_ok = sum(j.error is None for j in J.load_judgments(jpath).values())
-        if args.phase == "test" and done_ok < len(ids) and not args.past_usage_check:
+        # The pause is for a run that used its whole budget of calls (max_new) with items left. A run
+        # stopped by a limit or a failed login, or one that left errors under the budget, is not
+        # paused: it exits 4 or 5 below, so nobody is sent past the check by an error.
+        if (max_new is not None and not info["aborted"] and info["new_calls"] >= max_new
+                and done_ok < len(ids)):
             print("== usage-check", flush=True)
             out["paused_at_usage_check"] = True
         out["items_without_judgment"] = sum(i not in judged or judged[i].error is not None for i in ids)
@@ -1021,10 +1034,10 @@ def cmd_claude_run(args) -> None:
     name = f"claude_{args.phase}_r{args.round}.json" if args.phase != "test" else "claude_test.json"
     _write_json(p["results"] / name, out)
     print(json.dumps(out, indent=2, default=float))
-    if out.get("paused_at_usage_check"):
-        raise SystemExit(3)  # stage.sh logs "exit 3", not "done": resume with --past-usage-check
     if out["stopped_on_limit_errors"]:
         raise SystemExit(4)  # a rate or usage limit, or a failed login: fix or wait, rerun, it resumes
+    if out.get("paused_at_usage_check"):
+        raise SystemExit(3)  # stage.sh logs "exit 3", not "done": resume with --past-usage-check
     if out["items_without_judgment"]:
         raise SystemExit(5)  # errors remain after the retry: rerun, it retries only those
 

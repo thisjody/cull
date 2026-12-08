@@ -3,10 +3,11 @@
 #
 #   bash scripts/fetch.sh [DATA_DIR]        (default: ~/scratch/cull-data)
 #
-# Writes DATA_DIR/raw/<file> and DATA_DIR/SHA256SUMS (one line per file), then exits
-# nonzero unless the six files the results use match scripts/SHA256SUMS.expected and
-# NIST's own calc1.c and calc2.c match the mirror's.
-# Re-running skips files already present; delete a file to fetch it again.
+# Exits nonzero unless the six files the results use match scripts/SHA256SUMS.expected;
+# then decompresses the verified judgments (always, replacing any earlier copy), writes
+# DATA_DIR/raw/<file> and DATA_DIR/SHA256SUMS (one line per file), and exits nonzero
+# unless NIST's own calc1.c and calc2.c match the mirror's.
+# Re-running skips downloads already present; delete a file to fetch it again.
 # The corpus is real people's email: it stays in DATA_DIR and is never committed.
 set -euo pipefail
 
@@ -39,21 +40,23 @@ for url in "${URLS[@]}"; do
   mv "$f.part" "$f"
 done
 
-if [ ! -s "$RAW/qrels.t10legallearn" ]; then
-  gunzip -k "$RAW/qrels.t10legallearn.gz"
-fi
-
-(cd "$RAW" && sha256sum edrmv2txt-v2.tar.bz2 qrels.t10legallearn.gz qrels.t10legallearn \
-   seed.csv readme.txt dolegal10eval calc1.c calc2.c t10legallearn-results.zip) > "$DATA/SHA256SUMS"
-cat "$DATA/SHA256SUMS"
-
 # The six files the results depend on must match the digests this project used (README, Fetch).
 EXPECTED="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/SHA256SUMS.expected"
 if ! (cd "$RAW" && sha256sum --quiet --strict -c "$EXPECTED"); then
+  (cd "$RAW" && sha256sum edrmv2txt-v2.tar.bz2 qrels.t10legallearn.gz seed.csv dolegal10eval calc1.c calc2.c)
   echo "ERROR: downloaded files do not match $EXPECTED (listed above); delete them and fetch again, or stop" >&2
   exit 1
 fi
 echo "digests match SHA256SUMS.expected"
+
+# The judgments the code reads are decompressed again on every run, from the .gz just verified,
+# so a stale or edited qrels.t10legallearn never survives a rerun. Written to .part, then renamed.
+gunzip -c "$RAW/qrels.t10legallearn.gz" > "$RAW/qrels.t10legallearn.part"
+mv -f "$RAW/qrels.t10legallearn.part" "$RAW/qrels.t10legallearn"
+
+(cd "$RAW" && sha256sum edrmv2txt-v2.tar.bz2 qrels.t10legallearn.gz qrels.t10legallearn \
+   seed.csv readme.txt dolegal10eval calc1.c calc2.c t10legallearn-results.zip) > "$DATA/SHA256SUMS"
+cat "$DATA/SHA256SUMS"
 
 # Cross-check: NIST still serves calc1.c and calc2.c; they must match the mirror's copies.
 for f in calc1.c calc2.c; do

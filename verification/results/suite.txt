@@ -1,45 +1,42 @@
-== suite 2026-12-08T04:33:02Z sha 4d465c8
+== suite 2026-12-08T05:50:47Z sha c25424f
 uv 0.13.7 (x86_64-unknown-linux-gnu)
-Using CPython 3.11.2 interpreter at: /usr/bin/python3
-Creating virtual environment at: .venv
-   Building cull @ file:///home/jodyNew/scratch/cull-fix6/job-4d465c8/tree
-      Built cull @ file:///home/jodyNew/scratch/cull-fix6/job-4d465c8/tree
-Installed 14 packages in 72ms
 Python 3.11.2
 Linux 6.1.0-57-cloud-amd64
 PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
 $ uv sync --extra dev --extra dense --extra track --extra claude; uv run pytest -p no:cacheprovider -rsxX  (CULL_DATA unset)
 ============================= test session starts ==============================
 platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/jodyNew/scratch/cull-fix6/job-4d465c8/tree
+rootdir: /home/jodyNew/scratch/cull-fix7/job-c25424f/tree
 configfile: pyproject.toml
 testpaths: tests
 plugins: hypothesis-6.170.27, anyio-4.16.0
-collected 212 items
+collected 264 items
 
-tests/test_chunking.py .....                                             [  2%]
-tests/test_claude_judge.py ...........................................   [ 22%]
-tests/test_claude_run.py ....                                            [ 24%]
-tests/test_compare.py .....                                              [ 26%]
-tests/test_coverage_sim.py ...                                           [ 28%]
-tests/test_crossenc.py .............                                     [ 34%]
-tests/test_estimator.py ..........                                       [ 39%]
-tests/test_fixes_round3.py ..........................                    [ 51%]
-tests/test_fixes_round4.py ..........................                    [ 63%]
-tests/test_fixes_round5.py ..............                                [ 70%]
-tests/test_fixes_round6.py .............                                 [ 76%]
-tests/test_formats.py ......                                             [ 79%]
-tests/test_hybrid.py ......                                              [ 82%]
-tests/test_leakage.py ....                                               [ 83%]
-tests/test_paired.py ...........                                         [ 89%]
-tests/test_pass_rules.py ssssssssssss                                    [ 94%]
+tests/test_chunking.py .....                                             [  1%]
+tests/test_claude_judge.py ...........................................   [ 18%]
+tests/test_claude_run.py ....                                            [ 19%]
+tests/test_compare.py .....                                              [ 21%]
+tests/test_coverage_sim.py ...                                           [ 22%]
+tests/test_crossenc.py .............                                     [ 27%]
+tests/test_estimator.py ..........                                       [ 31%]
+tests/test_fixes_round3.py ..........................                    [ 41%]
+tests/test_fixes_round4.py ..........................                    [ 51%]
+tests/test_fixes_round5.py ..............                                [ 56%]
+tests/test_fixes_round6.py .............                                 [ 61%]
+tests/test_fixes_round7.py ............................................. [ 78%]
+.......                                                                  [ 81%]
+tests/test_formats.py ......                                             [ 83%]
+tests/test_hybrid.py ......                                              [ 85%]
+tests/test_leakage.py ....                                               [ 87%]
+tests/test_paired.py ...........                                         [ 91%]
+tests/test_pass_rules.py ssssssssssss                                    [ 95%]
 tests/test_property_estimator.py ..xxx...                                [ 98%]
 tests/test_smoke.py ..                                                   [ 99%]
 tests/test_track.py .                                                    [100%]
 
 =============================== warnings summary ===============================
 tests/test_claude_run.py::test_tune_round_records_judge_kit_rounds_only_from_round_one
-  /home/jodyNew/scratch/cull-fix6/job-4d465c8/tree/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
+  /home/jodyNew/scratch/cull-fix7/job-c25424f/tree/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
     sqlalchemy.orm.configure_mappers()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -51,38 +48,40 @@ SKIPPED [3] tests/test_pass_rules.py:44: CULL_DATA with downloaded judgments not
 XFAIL tests/test_property_estimator.py::test_known_limit_budget_below_one_weight - known limit: a budget smaller than one judged document's weight finds nothing
 XFAIL tests/test_property_estimator.py::test_known_limit_relevant_documents_packed_at_the_cut - known limit: relevant documents packed just above the cut bias the estimate low
 XFAIL tests/test_property_estimator.py::test_known_limit_few_relevant_near_the_cut - known limit: few relevant documents near the cut bias the estimate low
-====== 197 passed, 12 skipped, 3 xfailed, 1 warning in 515.51s (0:08:35) =======
+====== 249 passed, 12 skipped, 3 xfailed, 1 warning in 411.96s (0:06:51) =======
 
-== suite (README install line) sha 4d465c8
+== suite (README install line) sha c25424f
 $ uv sync --extra dev --extra track; uv run pytest -p no:cacheprovider -rsxX  (CULL_DATA unset)
 ============================= test session starts ==============================
 platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/jodyNew/scratch/cull-fix6/job-4d465c8/tree-readme
+rootdir: /home/jodyNew/scratch/cull-fix7/job-c25424f/tree-readme
 configfile: pyproject.toml
 testpaths: tests
 plugins: hypothesis-6.170.27, anyio-4.16.0
-collected 152 items / 3 skipped
+collected 204 items / 3 skipped
 
-tests/test_chunking.py .....                                             [  3%]
-tests/test_compare.py .....                                              [  6%]
-tests/test_coverage_sim.py ...                                           [  8%]
-tests/test_estimator.py ..........                                       [ 15%]
-tests/test_fixes_round3.py ...sssssssssss........ss..                    [ 32%]
-tests/test_fixes_round4.py sssssss.............ss....                    [ 49%]
-tests/test_fixes_round5.py sssss.ss...sss                                [ 58%]
-tests/test_fixes_round6.py .............                                 [ 67%]
-tests/test_formats.py ......                                             [ 71%]
-tests/test_hybrid.py ......                                              [ 75%]
-tests/test_leakage.py ....                                               [ 77%]
-tests/test_paired.py ...........                                         [ 84%]
-tests/test_pass_rules.py ssssssssssss                                    [ 92%]
+tests/test_chunking.py .....                                             [  2%]
+tests/test_compare.py .....                                              [  4%]
+tests/test_coverage_sim.py ...                                           [  6%]
+tests/test_estimator.py ..........                                       [ 11%]
+tests/test_fixes_round3.py ...sssssssssss........ss..                    [ 24%]
+tests/test_fixes_round4.py sssssss.............ss....                    [ 36%]
+tests/test_fixes_round5.py sssss.ss...sss                                [ 43%]
+tests/test_fixes_round6.py .............                                 [ 50%]
+tests/test_fixes_round7.py ............................................. [ 72%]
+.......                                                                  [ 75%]
+tests/test_formats.py ......                                             [ 78%]
+tests/test_hybrid.py ......                                              [ 81%]
+tests/test_leakage.py ....                                               [ 83%]
+tests/test_paired.py ...........                                         [ 88%]
+tests/test_pass_rules.py ssssssssssss                                    [ 94%]
 tests/test_property_estimator.py ..xxx...                                [ 98%]
 tests/test_smoke.py ..                                                   [ 99%]
 tests/test_track.py .                                                    [100%]
 
 =============================== warnings summary ===============================
 tests/test_compare.py::test_compare_hashes_every_score_file_it_reads
-  /home/jodyNew/scratch/cull-fix6/job-4d465c8/tree-readme/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
+  /home/jodyNew/scratch/cull-fix7/job-c25424f/tree-readme/.venv/lib/python3.11/site-packages/mlflow/store/tracking/sqlalchemy_store.py:356: SADeprecationWarning: The ``noload`` loader strategy is deprecated and will be removed in a future release.  This option produces incorrect results by returning ``None`` for related items. (deprecated since: 2.1)
     sqlalchemy.orm.configure_mappers()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
@@ -129,4 +128,4 @@ SKIPPED [3] tests/test_pass_rules.py:44: CULL_DATA with downloaded judgments not
 XFAIL tests/test_property_estimator.py::test_known_limit_budget_below_one_weight - known limit: a budget smaller than one judged document's weight finds nothing
 XFAIL tests/test_property_estimator.py::test_known_limit_relevant_documents_packed_at_the_cut - known limit: relevant documents packed just above the cut bias the estimate low
 XFAIL tests/test_property_estimator.py::test_known_limit_few_relevant_near_the_cut - known limit: few relevant documents near the cut bias the estimate low
-====== 105 passed, 47 skipped, 3 xfailed, 1 warning in 247.08s (0:04:07) =======
+====== 157 passed, 47 skipped, 3 xfailed, 1 warning in 189.35s (0:03:09) =======

@@ -163,3 +163,38 @@ tree's (the bad content exists in `raw/` only while the script runs). Its guard,
 `test_fetch_never_decompresses_an_unverified_gz`, now checks that end state. The other 69 mutants
 above target `estimator.py`, `hybrid.py`, `linear.py`, `claude_judge.py` and `cli.py` lines round 6 did
 not change, and were not re-run.
+
+## Round 7 (blind review of 4d465c8): faults injected into the changed code
+
+Tested commit `c25424f`, same method; runner `mutants_r7.py` (desk scratch, not shipped).
+All in `src/cull/contenders/claude_judge.py` (`_kind`, `parse_reply`) unless named.
+
+| Mutant (injected fault) | Guarding tests | Result |
+|---|---|---|
+| `K1-limit-code-anywhere` (429/529 anywhere) | crash tests | RED->GREEN |
+| `K2-auth-fragment` ("auth" anywhere) | crash tests | RED->GREEN |
+| `K3-status-code-ignored` | test_real_limit_and_login_messages_still_stop | RED->GREEN |
+| `K4-auth-words-dropped` | test_real_limit_and_login_messages_still_stop | RED->GREEN |
+| `K5-strict-status-context` (only "api error"/"status") | test_text_only_limit_wordings_still_stop | RED->GREEN |
+| `K6-string-status-ignored` | test_a_limit_status_given_as_a_string_still_stops | RED->GREEN |
+| `K7-string-status-not-passed` (parse_reply) | test_a_limit_status_given_as_a_string_still_stops | RED->GREEN |
+| `K8-no-reason-phrase` ("too many requests") | test_text_only_limit_wordings_still_stop | RED->GREEN |
+| `K10-no-authorization-phrases` | test_authorization_wordings_are_auth | **SURVIVED, equivalent**: R3's standalone-word rule (`_AUTH_ALONE`) also matches "Authorization failed" and "Failed to authenticate"; `K18` removes that rule and goes red |
+| `K11-bare-rate-limit` | crash tests; test_the_words_inside_paths_and_identifiers_are_not_stops | RED->GREEN |
+| `K12-authorization-word` | crash tests | RED->GREEN |
+| `K13-no-ascii-check` | test_a_malformed_string_status_does_not_crash | RED->GREEN |
+| `K14-no-http-version` | test_text_only_limit_wordings_still_stop | RED->GREEN |
+| `K15-no-quote` | test_text_only_limit_wordings_still_stop | RED->GREEN |
+| `K16-no-camel-statuscode` | test_text_only_limit_wordings_still_stop | RED->GREEN |
+| `K17-rate-limit-in-paths` | test_the_words_inside_paths_and_identifiers_are_not_stops | RED->GREEN |
+| `K18-auth-alone-dropped` | test_standalone_rate_limit_and_authorization_words_still_stop | RED->GREEN |
+| `K19-rate-limit-alone-dropped` | test_standalone_rate_limit_and_authorization_words_still_stop | RED->GREEN |
+| `K20-auth-in-identifiers` | test_the_words_inside_paths_and_identifiers_are_not_stops; crash tests | RED->GREEN |
+| `S1-shim-ignores-file-args` in `src/cull/nist.py` | test_the_dos2unix_fallback_converts_files_in_place_and_stdin | RED->GREEN |
+| `S2-shim-file-not-replaced` in `src/cull/nist.py` | same | RED->GREEN |
+| `S3-shim-stdin-dropped` in `src/cull/nist.py` | same | RED->GREEN |
+
+21 of 22 RED->GREEN, 1 equivalent (K10). (Round 7's S1-S3 are not round 5's S1-S3.) **Not re-run on
+`c25424f`:** round 4's `U3`, `U4`, `U5` and round 5's `S1`-`S3`, which target `_kind` or its callers
+(their guarding tests pass in the round-7 suite, `suite.txt`), and round 6's mutants (round 7 does not
+touch the lines they target).

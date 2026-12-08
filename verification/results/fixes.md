@@ -345,3 +345,44 @@ Green (`tests/test_fixes_round6.py` on `b432532`):
 ```
 13 passed in 2.08s
 ```
+
+# Round 7: the blind whole-tree review of 4d465c8, each test shown red, then green
+
+Source: a blind whole-tree review of `4d465c8` (two findings), then three desk reviews of the fix
+diffs (`4d465c8..8e4726f`, `8e4726f..366504f`, `366504f..41579c8`; the last, of `41579c8..8de2809`,
+found no regression). Every test was committed before its fix (`392c390`, `f7d7153`, `9ec31b0`,
+`e45d310`). Everything ran on specter-lid, job `job-cull-fix7-c25424f`, CI extras.
+
+**Red runs:** `tests/test_fixes_round7.py` as at `c25424f` (52 tests) against the code before each fix:
+`4d465c8`'s: 16 failed, 36 passed; `8e4726f`'s: 23 failed, 29 passed; `366504f`'s: 12 failed, 40
+passed; `41579c8`'s: 8 failed, 44 passed (each later fix's own tests among the failures, the rest
+guards or tests of other fixes). **Green:** 52 passed on `c25424f`.
+
+| # | Finding | Test (tests/test_fixes_round7.py) | Red on the old code | Fix |
+|---|---|---|---|---|
+| 1 | `_kind` matched "429"/"529" as bare substrings and "auth" as a fragment: "TypeError at cli.js:4291:12", "read 1529 bytes", "Cannot find module author-utils" counted as limits or logins, so a repeated code crash stopped the queue (exit 4) | `test_a_code_crash_naming_429_529_or_auth_in_passing_is_other`; `test_a_repeated_code_crash_does_not_stop_the_queue`; `test_real_limit_and_login_messages_still_stop` (13 guards, passed before) | `AssertionError: TypeError at cli.js:4291:12` (x3); `{'new_calls': 5, ..., 'aborted': True}` (x3) | `12eff6a` |
+| 2 | The dos2unix fallback ran `exec sed 's/\r$//'` without its arguments: `dos2unix FILE` left the file unconverted | `test_the_dos2unix_fallback_converts_files_in_place_and_stdin` | `b'a\r\nb\r\nc\r\nd\n' == b'a\nb\nc\nd\n'` | `8e4726f` |
+| R1 | Desk review of `12eff6a`: text-only limit wordings ("Request failed with status code 429", "HTTP 429", "Error: 429", "error 529", "Too Many Requests", "rate_limit_error") and a string status no longer stopped; "Authorization failed", "Failed to authenticate" not auth | `test_text_only_limit_wordings_still_stop`; `test_a_limit_status_given_as_a_string_still_stops`; `test_authorization_wordings_are_auth` | on `8e4726f`: `cli_error:other == cli_error:429`, each wording returned `other` | `366504f` |
+| R2 | Desk review of `366504f`: "rate_limit" and "authorization" matched inside crash text ("src/rate_limit.js", "(reading 'authorization')"); "statusCode: 429", `{"status":429}`, "HTTP/2 529" missed; a non-ASCII digit status crashed `int()` | the two crash tests (2 new cases each); 3 new wordings; `test_a_malformed_string_status_does_not_crash` | on `366504f`: 8 failed (rate_limit/auth returned for the crash text; `other` for the wordings; `ValueError`) | `41579c8` |
+| R3 | Desk review of `41579c8`: standalone "rate_limit_exceeded", "rate_limited", "Missing Authorization header", "Please authenticate", "authorisation failed" no longer stopped | `test_standalone_rate_limit_and_authorization_words_still_stop`; `test_the_words_inside_paths_and_identifiers_are_not_stops` (guard) | on `41579c8`: 8 failed (`other`) | `8de2809` |
+
+**How the real toolkit calls dos2unix** (the verified `dolegal10eval` in the box's download, read
+only): one line names it, a single call used as a filter in a pipeline, no file arguments. dos2unix is
+not installed on the box, so the fallback runs there, and its no-argument branch is the same
+`exec sed 's/\r$//'` as before. The toolkit's behavior is unchanged, so BM25 and the NIST cross-check
+were not re-run (last re-walk: `b432532`, `walkthrough.md`).
+
+Desk-review items not changed, with the reason (none scored 80 or more):
+- Sentence-final or quoted forms ("Please authenticate.", "Missing 'Authorization' header",
+  `{"error":"rate_limit_exceeded"}`) are `other`, and a file named `rate_limit_error.js` counts as a
+  limit (reviewer, pre-existing in the earlier fixes, ~30): the boundary rule that keeps paths and
+  quoted identifiers out of the stops cannot tell these apart; the CLI's own wordings in the tests all
+  classify. A missed stop costs failed calls, not a wrong result; a false stop is visible (exit 4).
+- "Error: 429 files read" counts as 429 (~20): a count right after "error" is rare in CLI output;
+  before round 7 any "429" counted.
+- `401`/`403` in "status code 401" or "HTTP 401" are not auth (~40): pre-existing (round 4's
+  `_AUTH_STATUS`); the CLI's login failures carry their own wording, which is caught.
+- dos2unix options (`-q`) would be taken as file names (~15): NIST's script passes none.
+
+Gate block on the final diff `4d465c8..c25424f`: the desk reviews above. The claude-security diff scan
+was NOT run by the fixing agent (no Workflow tool in a subagent).

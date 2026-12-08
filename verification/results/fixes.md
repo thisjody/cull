@@ -109,3 +109,95 @@ FAILED tests/test_fixes_round3.py::test_frozen_bands_record_fsyncs_its_directory
 ```
 
 Green for R1-R3: the full suite on `d46b13d` (`suite.txt`, 144 passed).
+
+# Round 4: fixes from the fourth review round, each with its test shown red, then green
+
+Source: a blind whole-tree review of `d46b13d` (six findings), then a desk review (four lenses:
+bug scan, history, earlier rounds' findings, comments and docs) of the fix diff `c7aa417..4724fb4`,
+and a second blind read of the follow-up diff `4724fb4..f716026`. Every test was committed before
+its fix (`d7c3173`, `4724fb4`, `6d1f148`). Everything ran on the box (specter-lid, Debian 12,
+Python 3.11.2, uv 0.13.7), never on a laptop, with all four extras (`dev dense track claude`).
+
+**Red runs:**
+- The tests as committed in `d7c3173` against `c7aa417`'s code (the tree at `d7c3173` changes only
+  `tests/`): 13 failed, 32 passed. The six round-4 tests that passed are guards for behavior that
+  was already right (the pause still happens at the budget; a complete round still opens the set;
+  a missing qrels file is decompressed; a bad `.gz` is never decompressed; "API Error: 401
+  Unauthorized" already held "auth"; a rate limit stays a rate limit). The 26 round-3 tests also
+  passed, with the fixture moved to `conftest.py` and the fetch fake serving a real gzip.
+- `4724fb4`'s added test against `c7aa417`'s code: 1 failed.
+- `6d1f148`'s desk-review tests against `4724fb4`'s code: 6 failed.
+
+**Green:** `tests/test_fixes_round4.py` on `f716026`: 26 passed. The full suite on the final commit
+is in `suite.txt`.
+
+| # | Finding | Test (tests/test_fixes_round4.py) | Red on the old code | Fix |
+|---|---|---|---|---|
+| 1 | Test phase: `paused_at_usage_check` set whenever items remained, checked before the limit abort; a run stopped by 8 limit errors after a few calls exited 3 ("usage check"), inviting `--past-usage-check` | `test_limit_abort_before_the_usage_check_exits_4_not_3`; `test_errors_left_under_the_usage_check_exit_5_not_3`; `test_a_limit_stop_that_lands_on_the_budget_is_still_exit_4`; `test_reaching_the_usage_check_still_pauses_with_exit_3` (guard) | `assert 3 == 4`; `assert 3 == 5`; `assert 3 == 4` (at the budget) | `90aa11b` |
+| 2 | Held-out gate considered only rounds with a results file; a round killed mid-run, or a result for another config, was skipped and the sealed set could be spent on a pick that left it out | `test_heldout_refused_while_a_round_was_killed_mid_run`; `test_heldout_refused_when_a_round_result_is_for_another_config`; `test_heldout_runs_when_every_started_round_is_complete` (guard) | `DID NOT RAISE SystemExit` (both) | `90aa11b` |
+| 3 | `fetch.sh` decompressed the qrels only when missing; a stale or edited `qrels.t10legallearn` survived a rerun | `test_fetch_replaces_a_stale_decompressed_qrels`; `test_fetch_decompresses_when_the_qrels_file_is_missing` and `test_fetch_never_decompresses_an_unverified_gz` (guards) | `b'stale or edited\n' == b'fake qrels.t10legallearn\n'` | `a8a4b28` |
+| 4 | Auth errors classified by the substring "auth" only: status 401/403 and "Invalid API key · Please run /login" or "Not logged in" were `other`, so a lapsed login ran the whole queue | `test_login_failures_are_classified_as_auth` (6 cases); `test_login_failure_on_stderr_is_classified_as_auth` (fake CLI on `CULL_CLAUDE_BIN`); `test_a_lapsed_login_stops_the_queue`; `test_a_rate_limit_is_still_a_rate_limit` (guard) | `'cli_error:other' == 'cli_error:auth'` (5 of 6 cases); `'exit_1:other'`; queue not aborted | `74495eb` |
+| 5 | README's install line runs 71 of the tests; no command for the full suite | `test_readme_gives_the_full_suite_command` | the command is not in the README | `350b47d`; counts `d4cb9ac` |
+| 6 | VERIFICATION rows g/l said the walkthrough was not re-run on `d46b13d` | none (docs) | - | VERIFICATION.md, the evidence commit after `d4cb9ac` |
+| D1 | Desk review: a torn `claude_tune_r{n}.json` (results written in place) crashed the held-out gate with a traceback | `test_heldout_refuses_a_torn_tuning_results_file`; `test_results_files_are_written_atomically` | `JSONDecodeError`; no `os.replace` on the results file | `9db9fd9` |
+| D2 | Desk review: the new `\b40[13]\b` match made any 401/403 in error text auth (e.g. `cli.js:403:12`), stopping the queue on a crash | `test_a_bare_401_or_403_in_other_text_is_not_auth` (3 cases) | `'auth' == 'other'` | `80be2e6` |
+| D3 | Desk review: on a digest mismatch `fetch.sh` (after fix 3) left an earlier run's `SHA256SUMS` in place | `test_fetch_writes_the_digests_even_when_they_do_not_match` | `... seed.csv' in 'stale\n'` | `0aa8ca2` |
+
+Desk-review items not changed, with the reason:
+- A run whose ~1,000 calls include non-stop errors pauses with exit 3: by design. The check is on
+  calls spent (usage), which errors also spend; round 3's fix kept error records from counting
+  across invocations, and that still holds.
+- The narrowed auth pattern misses wordings like "status code 401" or "HTTP 401" that carry no
+  other auth word and no structured status (reviewer confidence 25). The CLI reports the status in
+  `api_error_status`, which is classified first.
+- Limit words are checked before auth words, so a message naming both counts as the limit: as
+  DESIGN states; either one stops the queue.
+
+## Round 4 run summaries
+
+Red (tests as committed in `d7c3173`, against `c7aa417`'s code):
+```
+FAILED tests/test_fixes_round4.py::test_limit_abort_before_the_usage_check_exits_4_not_3
+FAILED tests/test_fixes_round4.py::test_errors_left_under_the_usage_check_exit_5_not_3
+FAILED tests/test_fixes_round4.py::test_heldout_refused_while_a_round_was_killed_mid_run
+FAILED tests/test_fixes_round4.py::test_heldout_refused_when_a_round_result_is_for_another_config
+FAILED tests/test_fixes_round4.py::test_fetch_replaces_a_stale_decompressed_qrels
+FAILED tests/test_fixes_round4.py::test_login_failures_are_classified_as_auth[Invalid API key \xb7 Please run /login-None]
+FAILED tests/test_fixes_round4.py::test_login_failures_are_classified_as_auth[-401]
+FAILED tests/test_fixes_round4.py::test_login_failures_are_classified_as_auth[Request failed-403]
+FAILED tests/test_fixes_round4.py::test_login_failures_are_classified_as_auth[API Error: 403 Forbidden-None]
+FAILED tests/test_fixes_round4.py::test_login_failures_are_classified_as_auth[Not logged in \xb7 Please run /login-None]
+FAILED tests/test_fixes_round4.py::test_login_failure_on_stderr_is_classified_as_auth
+FAILED tests/test_fixes_round4.py::test_a_lapsed_login_stops_the_queue
+FAILED tests/test_fixes_round4.py::test_readme_gives_the_full_suite_command
+PASSED tests/test_fixes_round4.py::test_reaching_the_usage_check_still_pauses_with_exit_3
+PASSED tests/test_fixes_round4.py::test_heldout_runs_when_every_started_round_is_complete
+PASSED tests/test_fixes_round4.py::test_fetch_decompresses_when_the_qrels_file_is_missing
+PASSED tests/test_fixes_round4.py::test_fetch_never_decompresses_an_unverified_gz
+PASSED tests/test_fixes_round4.py::test_login_failures_are_classified_as_auth[API Error: 401 Unauthorized-None]
+PASSED tests/test_fixes_round4.py::test_a_rate_limit_is_still_a_rate_limit
+(+ the 26 tests of test_fixes_round3.py: passed)
+13 failed, 32 passed, 1 warning in 149.81s (0:02:29)
+```
+
+Red (`4724fb4`'s added test, against `c7aa417`'s code):
+```
+FAILED tests/test_fixes_round4.py::test_a_limit_stop_that_lands_on_the_budget_is_still_exit_4
+1 failed, 1 warning in 30.84s
+```
+
+Red (`6d1f148`'s desk-review tests, against `4724fb4`'s code):
+```
+FAILED tests/test_fixes_round4.py::test_heldout_refuses_a_torn_tuning_results_file
+FAILED tests/test_fixes_round4.py::test_results_files_are_written_atomically
+FAILED tests/test_fixes_round4.py::test_a_bare_401_or_403_in_other_text_is_not_auth[TypeError at cli.js:403:12]
+FAILED tests/test_fixes_round4.py::test_a_bare_401_or_403_in_other_text_is_not_auth[read 401 bytes]
+FAILED tests/test_fixes_round4.py::test_a_bare_401_or_403_in_other_text_is_not_auth[line 403]
+FAILED tests/test_fixes_round4.py::test_fetch_writes_the_digests_even_when_they_do_not_match
+6 failed, 20 deselected, 1 warning in 36.73s
+```
+
+Green (`tests/test_fixes_round4.py` on `f716026`):
+```
+26 passed, 1 warning in 89.92s (0:01:29)
+```

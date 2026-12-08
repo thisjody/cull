@@ -7,6 +7,35 @@ was warm (the sync took seconds); a cold install was not timed. MLflow pointed a
 `MLFLOW_TRACKING_URI`, which the README documents. The data directory did not exist before the run:
 `fetch.sh` downloaded everything again.
 
+## Fetch re-walk, commit f716026 (2026-12-08 00:08-00:10Z)
+
+Round 4 changed `fetch.sh` (it verifies the six digests first, then always decompresses
+`qrels.t10legallearn` again from the verified `.gz`, and writes `SHA256SUMS` on a mismatch too), so
+the fetch step was walked again on `f716026` (`git archive`, on specter-lid). It ran against the
+existing verified download (`~/scratch/cull-data/raw`, fetched 2026-12-01), hardlinked into a
+scratch data dir so the original files were never written; NIST's `calc1.c`/`calc2.c` were fetched
+live. Runner: `fetchwalk.sh` (desk scratch). Output, digests omitted:
+
+| Step | Exit | Did it do what the README says? |
+|---|---|---|
+| `bash scripts/fetch.sh <dir>` on the verified download | 0 | yes: "have" for each file, "digests match SHA256SUMS.expected", "nist calc1.c matches mirror", "nist calc2.c matches mirror"; the new `SHA256SUMS` is byte-identical to the recorded download's; `qrels.t10legallearn` was rewritten from the `.gz` (new inode; the original file untouched); no `.part` file left |
+| same, after replacing `qrels.t10legallearn` with a stale 6-byte file | 0 | yes: the decompressed file's sha256 equals the recorded `SHA256SUMS` line again |
+| same, with one byte of `seed.csv` changed (a private copy) | 1 | yes: `seed.csv: FAILED`, "ERROR: downloaded files do not match .../SHA256SUMS.expected" |
+| same, with one byte of `qrels.t10legallearn.gz` changed (a private copy) | 1 | yes: `qrels.t10legallearn.gz: FAILED`, the same ERROR; the decompressed qrels unchanged (the bad `.gz` was never decompressed); `SHA256SUMS` holds the six files' digests |
+| the original download afterwards | - | untouched: `sha256sum -c` against its own `SHA256SUMS` passes |
+
+The suites on the box (CULL_DATA unset), on f716026 and again on d4cb9ac (which adds only the README's counts), with the same counts both times (`suite.txt`):
+
+```
+$ uv sync --extra dev --extra track; uv run pytest
+88 passed, 37 skipped, 3 xfailed      (12 data tests; 25 that need judge-kit or torch)
+$ uv sync --extra dev --extra dense --extra track --extra claude; uv run pytest
+170 passed, 12 skipped, 3 xfailed
+```
+
+The README states both counts. The other walkthrough steps (parse, coverage, fakes, BM25 against
+NIST's toolkit) were not re-run: round 4 did not change them.
+
 ## Full walkthrough, commit d46b13d (2026-12-07 23:26-23:57Z)
 
 `d46b13d` is the tested commit in VERIFICATION.md. Since the last walkthrough (857102a) `fetch.sh` changed:

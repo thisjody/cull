@@ -311,8 +311,11 @@ def subprocess_runner(argv_: list[str], stdin: str, cwd: str) -> str:
         r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=TIMEOUT_S, cwd=cwd)
     except subprocess.TimeoutExpired:
         raise RunnerError("timeout") from None
-    if r.returncode != 0 and not r.stdout.strip():
-        raise RunnerError(f"exit_{r.returncode}:{_kind(r.stderr)}")
+    if r.returncode != 0:
+        try:
+            json.loads(r.stdout)
+        except (json.JSONDecodeError, TypeError):  # no JSON reply: classify what the CLI printed, on either stream
+            raise RunnerError(f"exit_{r.returncode}:{_kind(r.stdout + ' ' + r.stderr)}") from None
     return r.stdout
 
 

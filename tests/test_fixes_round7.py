@@ -132,3 +132,31 @@ def test_a_malformed_string_status_does_not_crash():
     from cull.contenders import claude_judge as J
 
     assert J.parse_reply(_cli_error("Request failed", "\u00b2")).error == "cli_error:other"
+
+
+# ---------------------------------------------------------------- third desk review of round 7
+
+
+@pytest.mark.parametrize(("text", "kind"), [
+    ("rate_limit_exceeded", "rate_limit"),
+    ("Error code: rate_limit_exceeded", "rate_limit"),
+    ("rate_limited", "rate_limit"),
+    ("Missing Authorization header", "auth"),
+    ("Authorization: Bearer invalid", "auth"),
+    ("Please authenticate", "auth"),
+    ("Could not authenticate", "auth"),
+    ("authorisation failed", "auth"),
+])
+def test_standalone_rate_limit_and_authorization_words_still_stop(text, kind):
+    from cull.contenders import claude_judge as J
+
+    assert J._kind(text) == kind, text
+
+
+@pytest.mark.parametrize("text", ["TypeError at src/rate_limit.js:12", "ModuleNotFoundError: rate_limiter.py",
+                                  "TypeError: Cannot read properties of undefined (reading 'authorization')",
+                                  "at lib/authenticate.js:7"])
+def test_the_words_inside_paths_and_identifiers_are_not_stops(text):
+    from cull.contenders import claude_judge as J
+
+    assert J._kind(text) == "other", text

@@ -342,8 +342,11 @@ LIMIT_KINDS = ("rate_limit", "usage_limit", "429", "529", "overloaded")
 STOP_KINDS = (*LIMIT_KINDS, "auth")
 
 
-def load_judgments(path) -> dict[str, Judgment]:
-    """The latest record per key in a judgments file (a torn last line is skipped)."""
+def load_judgments(path, config_hash: str | None = None, accept_unhashed: bool = True) -> dict[str, Judgment]:
+    """The latest record per key in a judgments file (a torn last line is skipped).
+
+    With `config_hash`, only records judged under that config count; a record with no hash
+    (written before records carried one) counts only with `accept_unhashed`."""
     out: dict[str, Judgment] = {}
     p = Path(path)
     if not p.exists():
@@ -355,6 +358,9 @@ def load_judgments(path) -> dict[str, Judgment]:
             continue
         if not isinstance(rec, dict) or "key" not in rec:
             continue  # the first pilot run's format ({"id", "run"}) is not resumable
+        h = rec.get("config_hash")
+        if config_hash is not None and h != config_hash and not (h is None and accept_unhashed):
+            continue  # judged under another config
         out[rec["key"]] = Judgment(**{k: v for k, v in rec.items() if k in _FIELDS})
     return out
 
@@ -369,6 +375,8 @@ def judge_many(
     max_new: int | None = None,
     accept_v0: bool = False,
     abort_after_limit_errors: int = 8,
+    config_hash: str | None = None,
+    accept_unhashed: bool = True,
 ) -> tuple[dict[str, Judgment], dict]:
     """Judge (key, system, text) jobs, `workers` at a time.
 
@@ -377,10 +385,13 @@ def judge_many(
     Keys whose last judgment was an error are tried again. `max_new` caps the calls
     made by this invocation. After `abort_after_limit_errors` consecutive rate-limit,
     usage-limit or authentication errors the remaining jobs are not sent
-    (info["aborted"] is True), so a limit or a lapsed login never burns through the queue. Returns ({key: judgment}, {"new_calls",
+    (info["aborted"] is True), so a limit or a lapsed login never burns through the queue. With
+    `config_hash`, each record carries it and only records judged under it count as done
+    (see load_judgments). Returns ({key: judgment}, {"new_calls",
     "wall_s", "aborted"}).
     """
-    done = load_judgments(path) if path is not None else {}
+    done = load_judgments(path, config_hash, accept_unhashed) if path is not None else {}
+    tag = {"config_hash": config_hash} if config_hash is not None else {}
     todo = [j for j in jobs if j[0] not in done or done[j[0]].error is not None]
     if max_new is not None:
         todo = todo[:max_new]
@@ -414,7 +425,7 @@ def judge_many(
             else:
                 count["limit_run"] = 0
             if fh is not None:
-                fh.write(json.dumps({"key": key, **asdict(j)}) + "\n")
+                fh.write(json.dumps({"key": key, **tag, **asdict(j)}) + "\n")
                 fh.flush()
                 os.fsync(fh.fileno())
             if count["n"] % 100 == 0:

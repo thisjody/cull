@@ -974,10 +974,14 @@ def cmd_claude_run(args) -> None:
                 recorded = [e for e in v.events() if e.get("event") == "tune" and e.get("config_hash") == ch]
                 if not recorded:
                     v.record_tune(cfg, note=f"round {args.round}: the 'merely shares words' sentence")
+    # A judgment counts only for the config it was judged under. A tuning record without a hash
+    # (written before records carried one) is judged again; held-out and test records without
+    # one still count, since the vault ties those phases to one frozen config.
+    hk = {"config_hash": ch, "accept_unhashed": args.phase != "tune"}
     jobs = [(i, systems[int(i.split(":", 1)[0])], texts[i]) for i in ids]
     max_new = None
     if args.phase == "test" and not args.past_usage_check:
-        already = sum(j.error is None for j in J.load_judgments(jpath).values())  # error records don't count
+        already = sum(j.error is None for j in J.load_judgments(jpath, **hk).values())  # error records don't count
         max_new = max(0, TEST_USAGE_CHECK_CALLS - already)
     params = {"contender": f"claude-{args.phase}", **J.PARAMS, "round": args.round, "config_hash": ch, "workers": args.workers,
               "claude_cli": _claude_cli_version(), "window_tokenizer_revision": tok_rev, "rubric_sha256": J.sha256(rubric),
@@ -989,10 +993,10 @@ def cmd_claude_run(args) -> None:
         for t in D.TOPICS:
             mlflow.set_tag(f"vault_manifest.{t}", vaults[t]["manifest_hash"])
             mlflow.set_tag(f"system_prompt_sha256.{t}", J.sha256(systems[t]))
-        res, info = J.judge_many(jobs, jpath, args.workers, max_new=max_new)
+        res, info = J.judge_many(jobs, jpath, args.workers, max_new=max_new, **hk)
         # One retry pass for calls that ended in an error, unless a limit or auth failure stopped the run.
         if max_new is None and not info["aborted"] and any(res[i].error for i in ids if i in res):
-            res, info2 = J.judge_many(jobs, jpath, args.workers)
+            res, info2 = J.judge_many(jobs, jpath, args.workers, **hk)
             info["new_calls"] += info2["new_calls"]
             info["wall_s"] += info2["wall_s"]
             info["aborted"] = info2["aborted"]
@@ -1025,7 +1029,7 @@ def cmd_claude_run(args) -> None:
         if labels is not None:
             out["agreement"] = J.agreement_by_request(judged, labels)
             out["selection_key"] = J.selection_key(out["agreement"])
-        done_ok = sum(j.error is None for j in J.load_judgments(jpath).values())
+        done_ok = sum(j.error is None for j in J.load_judgments(jpath, **hk).values())
         # The pause is for a run that used its whole budget of calls (max_new) with items left. A run
         # stopped by a limit or a failed login, or one that left errors under the budget, is not
         # paused: it exits 4 or 5 below, so nobody is sent past the check by an error.

@@ -117,7 +117,15 @@ def run_toolkit(toolkit_dir: str | Path, qrels: str | Path, run: str | Path, wor
         if shutil.which("dos2unix") is None:
             shim = workdir / "shim"
             shim.mkdir(exist_ok=True)
-            (shim / "dos2unix").write_text("#!/bin/sh\nexec sed 's/\\r$//'\n")
+            # As dos2unix: file arguments are converted in place; with none, stdin to stdout
+            # (NIST's script uses it as a filter in a pipeline).
+            (shim / "dos2unix").write_text(
+                "#!/bin/sh\n"
+                "[ $# -eq 0 ] && exec sed 's/\\r$//'\n"
+                "for f in \"$@\"; do\n"
+                "  sed 's/\\r$//' \"$f\" > \"$f.dos2unix.tmp\" && mv -f \"$f.dos2unix.tmp\" \"$f\" || exit 1\n"
+                "done\n"
+            )
             (shim / "dos2unix").chmod(0o755)
             env["PATH"] = f"{shim}:{env['PATH']}"
         subprocess.run(

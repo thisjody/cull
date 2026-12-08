@@ -999,8 +999,9 @@ def cmd_claude_run(args) -> None:
                "stopped_on_limit_errors": info["aborted"], "usage": use}
         if args.phase == "heldout":
             missing = [i for i in ids if i not in judged or judged[i].error]
-            if missing:
-                raise SystemExit(f"{len(missing)} held-out items have no judgment; rerun before opening")
+            if missing:  # the same exit codes as the other phases: 4 a limit or login stop, 5 items left
+                print(f"{len(missing)} held-out items have no judgment; rerun before opening", file=sys.stderr)
+                raise SystemExit(4 if info["aborted"] else 5)
             # judge-kit hands the labels out once, when the set opens: keep them (labels only),
             # written atomically after each open. A crash between an open and its write, or a
             # labels file that does not parse, is recovered from the vault's own record of the

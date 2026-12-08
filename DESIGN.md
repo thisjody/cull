@@ -185,7 +185,13 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     "API Error: 401"/"status 403" in the error text), or the CLI's own words for a failed
     login ("Invalid API key", "/login", "Not logged in", unauthorized,
     forbidden, auth); a message that also names a rate or usage limit counts
-    as the limit.
+    as the limit. When the CLI exits nonzero without a JSON reply, its stdout
+    and stderr are classified together. In `claude-run` each record carries
+    the config hash (rubric, model, effort, flags, round), and a key counts as
+    judged only under the current config: after an edit, a tuning round is
+    judged again, and a tuning record without a hash (written before records
+    carried one) counts as not judged; held-out and test records without a
+    hash still count, since the vault ties those phases to one frozen config.
   - **Sealed split (judge-kit, pinned commit).** Per request, the 0/1 seed
     documents split 60/40 into tune and held-out (seed 1, stratified by label);
     the held-out ids are sealed by hash before any prompt runs. A rerun checks
@@ -201,7 +207,9 @@ All settings were fixed before scoring, and nothing was tuned on test results.
   - **`cull claude-run`**, one phase per invocation, each resumable:
     - `--phase tune --round N`: the fixed tuning sample (per request, up to 150
       relevant and 150 not-relevant tune documents, seed 20261203) with round
-      N's rubric; rounds 1-3 are recorded as judge-kit tuning rounds. Agreement,
+      N's rubric; rounds 1-3 are recorded as judge-kit tuning rounds, after the
+      round's judgments file is created (so a round in the ledger is always a
+      started round to the held-out check). Agreement,
       recall, specificity (Wilson), kappa and AUC per request.
     - `--phase heldout --round N`: refuses while any tuning round was started
       (its judgments file exists) without a results file that parses (results
@@ -213,7 +221,10 @@ All settings were fixed before scoring, and nothing was tuned on test results.
       keeps its labels, written atomically after each open. If a run dies
       between an open and that write, or the labels file does not parse, a
       rerun takes the labels from the vault's own record of the set it opened
-      for that config, after checking the ledger and the sealed hashes.
+      for that config, after checking the ledger and the sealed hashes. Exit 4
+      means a limit or a failed login stopped the judging, exit 5 that some
+      held-out documents still have no judgment; either way nothing is opened,
+      and a rerun resumes.
     - `--phase test --round N`: needs every vault opened for that config, the
       hybrid's bands frozen, and the qrels file byte-identical (sha256) to the
       one recorded when they were frozen; otherwise it exits nonzero before any

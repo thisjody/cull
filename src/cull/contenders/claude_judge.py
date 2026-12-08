@@ -210,6 +210,11 @@ def score(responsive: bool, confidence: float) -> float:
 _AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden",
                  "authorization failed", "failed to authenticate", "authentication failed")
 _AUTH_WORDS = re.compile(r"\b(?:o?auth|authentication(?:_error)?)\b")
+# The same words standing alone, never inside a path, file name or quoted identifier
+# ("src/rate_limit.js", "rate_limiter.py", "(reading 'authorization')", "lib/authenticate.js").
+_ALONE_L, _ALONE_R = r"(?<![/\w.'\"])", r"(?![\w./'\"])"
+_AUTH_ALONE = re.compile(_ALONE_L + r"(?:authori[sz]ation|authenticate)" + _ALONE_R)
+_RATE_LIMIT = re.compile(_ALONE_L + r"rate[ _]limit(?:ed|_exceeded|_error)?" + _ALONE_R)
 _AUTH_STATUS = re.compile(r"(?:api error|status)[: ]+40[13]\b")  # "API Error: 401 ...", not any 401 in the text
 # A limit code only as the status itself or in a status context ("API Error: 429", "status code
 # 429", "HTTP 429", "Error: 529"), never inside other numbers or text ("cli.js:4291:12", "read 1529
@@ -223,9 +228,11 @@ def _kind(text: str, status: int | str | None = None) -> str:
     if status in (401, 403):
         return "auth"
     t = text.lower()
-    for k in ("rate limit", "rate_limit_error", "usage limit", "overloaded"):
+    if "rate limit" in t or "rate_limit_error" in t or _RATE_LIMIT.search(t):
+        return "rate_limit"
+    for k in ("usage limit", "overloaded"):
         if k in t:
-            return "rate_limit" if k == "rate_limit_error" else k.replace(" ", "_")
+            return k.replace(" ", "_")
     if status in (429, 529):
         return str(status)
     m = _LIMIT_STATUS.search(t)
@@ -235,7 +242,7 @@ def _kind(text: str, status: int | str | None = None) -> str:
         return "429"
     if "timeout" in t:
         return "timeout"
-    if any(k in t for k in _AUTH_PHRASES) or _AUTH_WORDS.search(t) or _AUTH_STATUS.search(t):
+    if any(k in t for k in _AUTH_PHRASES) or _AUTH_WORDS.search(t) or _AUTH_ALONE.search(t) or _AUTH_STATUS.search(t):
         return "auth"
     return "other"
 

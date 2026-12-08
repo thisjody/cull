@@ -3,10 +3,11 @@
 #
 #   bash scripts/fetch.sh [DATA_DIR]        (default: ~/scratch/cull-data)
 #
-# Exits nonzero unless the six files the results use match scripts/SHA256SUMS.expected;
-# then decompresses the verified judgments (always, replacing any earlier copy), writes
-# DATA_DIR/raw/<file> and DATA_DIR/SHA256SUMS (one line per file), and exits nonzero
-# unless NIST's own calc1.c and calc2.c match the mirror's.
+# Downloads into DATA_DIR/raw/<file>, then exits nonzero (with those six files' digests in
+# DATA_DIR/SHA256SUMS) unless the six files the results use match
+# scripts/SHA256SUMS.expected; then decompresses the verified
+# judgments (always, replacing any earlier copy), writes DATA_DIR/SHA256SUMS (one line per
+# file), and exits nonzero unless NIST's own calc1.c and calc2.c match the mirror's.
 # Re-running skips downloads already present; delete a file to fetch it again.
 # The corpus is real people's email: it stays in DATA_DIR and is never committed.
 set -euo pipefail
@@ -43,7 +44,8 @@ done
 # The six files the results depend on must match the digests this project used (README, Fetch).
 EXPECTED="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/SHA256SUMS.expected"
 if ! (cd "$RAW" && sha256sum --quiet --strict -c "$EXPECTED"); then
-  (cd "$RAW" && sha256sum edrmv2txt-v2.tar.bz2 qrels.t10legallearn.gz seed.csv dolegal10eval calc1.c calc2.c)
+  (cd "$RAW" && sha256sum edrmv2txt-v2.tar.bz2 qrels.t10legallearn.gz seed.csv dolegal10eval calc1.c calc2.c) \
+    | tee "$DATA/SHA256SUMS"
   echo "ERROR: downloaded files do not match $EXPECTED (listed above); delete them and fetch again, or stop" >&2
   exit 1
 fi

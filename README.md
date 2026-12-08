@@ -155,7 +155,7 @@ uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents
 uv run python -m cull claude-run --phase tune --round N     # Claude tuning round N on the tune split
 uv run python -m cull claude-run --phase heldout --round N  # the one sealed check (only the pre-registered pick)
 uv run python -m cull hybrid-freeze  # freeze the hybrid's bands and the qrels digest, before any test judgment
-uv run python -m cull claude-run --phase test --round N     # the test sample; pauses at ~1,000 judgments (exit 3) until --past-usage-check
+uv run python -m cull claude-run --phase test --round N     # the test sample; pauses (exit 3) once a run has made ~1,000 calls, until --past-usage-check
 uv run python -m cull linear-full    # linear scores for the whole collection (the hybrid's ranking)
 uv run python -m cull claude-scores  # Claude alone: scores and recall from the test judgments
 uv run python -m cull hybrid         # the hybrid's recall for each band

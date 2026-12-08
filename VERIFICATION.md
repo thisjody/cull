@@ -18,7 +18,8 @@ NIST's toolkit uses dos2unix only as a filter on stdin, which the fallback
 handles as before, so the BM25/NIST and fetch re-walks of round 6 (on
 `b432532`) stand. The final results were produced by earlier commits (below);
 the estimator has not changed since the `recheck.txt` re-run. Commits after
-`c25424f` add only this file and `verification/`.
+`c25424f` add only this file, `verification/` and DESIGN's note that the
+error classifier is a heuristic.
 
 ## Checks
 
@@ -36,8 +37,8 @@ the estimator has not changed since the `recheck.txt` re-run. Commits after
 | Secret scan of the full history (gitleaks 8.21.2), and email-like content in every added line | PASS: 70 commits, no leaks found. No added line contains an email address; the only lines naming email header patterns are the earlier descriptions of this scan. | full history to 3296c40 (the evidence commit for f7b00ef); the commit adding `gitleaks.txt` and rounds 6 and 7 (`60f4695..c25424f` and their evidence) not scanned | `gitleaks.txt` |
 | Fresh clone, README followed: fetch, parse, coverage, fakes, BM25 with NIST's toolkit | PASS on d46b13d (2026-12-07): a fresh download (`fetch.sh` exit 0, every digest and both NIST cross-checks matching), a one-byte tamper refused, and the BM25 recall (0.628 / 0.494 / 0.292) and NIST's recall (0.617 / 0.498 / 0.317) matching the recorded results to the printed digit; every README command did what it says. **BM25 + NIST and fetch re-walked on b432532** (round 6 changed both; round 7 changed only the dos2unix fallback's file-argument branch, which the toolkit never uses), against the existing verified download (hardlinked): BM25 0.628 / 0.494 / 0.292 and NIST 0.617 / 0.498 / 0.317 unchanged (NIST's values identical, ours within 1.1e-16), no toolkit file written to `/tmp`; `fetch.sh` exit 0 with `SHA256SUMS` byte-identical; a tampered `seed.csv` refused (exit 1), moved to `raw/rejected/`, no decompressed qrels left; a rerun re-fetched it and passed. parse, coverage and fakes not re-run since d46b13d. | d46b13d; BM25/NIST and fetch b432532 | `walkthrough.md` |
 | README and DESIGN numbers against the result files | PASS: every number in the Results section is in `numbers.txt`, generated from the result files (sha256 of each listed); the recheck shows the fixed estimator reproduces them. | 4429eb7, rechecked 31c66c0 | `numbers.txt`, `recheck.txt` |
-| **Security scan (claude-security)** | Whole repo, `6367b74`: 1 MEDIUM (2 of 2 verifiers), fixed in `7136590`, `36929fa` (round 6; with `9da6d8d`, `b432532` from its desk review). A diff scan of round 6 was started by the desk (job-cull-scan2); its result is not recorded here. **Diff scan covering round 7 (`4d465c8..c25424f`): PENDING**, the desk runs it. | 6367b74 | `fixes.md` (round 6) |
-| **Whole-tree blind review of the ship commit** | `4d465c8`: 2 findings, fixed in round 7 (`fixes.md`). **PENDING on c25424f.** The desk runs it. | 4d465c8 | `fixes.md` (round 7) |
+| **Security scan (claude-security), high effort, on the box** | PASS. Whole repo, `6367b74`: 1 MEDIUM (2 of 2 verifiers): the NIST toolkit ran with fixed `/tmp` paths, the caller's whole environment and no digest check before running; fixed in round 6 (`7136590`, `36929fa`, `9da6d8d`, `b432532`). Diff scan `6367b74..4d465c8` (round 6, 7 files): 0 findings. Diff scan `4d465c8..c25424f` (round 7, 9 files): 0 findings. | 6367b74, 4d465c8, c25424f | `security.md` |
+| **Whole-tree blind review** (a fresh reviewer, the tree only, with an attack list) | `7ed8369`: 8 findings (round 3). `d46b13d`: 4 (round 4). `d4cb9ac`: 4 (round 5). `f7b00ef`: none at confidence 70+. `4d465c8`: 2 (round 7). **`c25424f`: 1**, the error classifier still over-matches words inside stack-trace paths (an `auth/` or `oauth.js` frame reads as a login error); the claim was narrowed instead (DESIGN: a heuristic that errs toward stopping, exit 4, nothing scored). Its two unverifiable notes were checked on the box: `calc1.c`/`calc2.c` never touch `/tmp` or open files, and `dolegal10eval` never changes directory. | c25424f | `security.md` |
 
 ## What the checks found
 
@@ -122,13 +123,11 @@ Pre-registration timing, from git and the run logs:
 
 ## What isn't covered
 
-- **Diff security scan covering round 7 (`4d465c8..c25424f`):** pending; the
-  desk runs it. The whole-repo scan of `6367b74` found 1 MEDIUM, fixed in
-  round 6.
-- **Whole-tree blind review of `c25424f`:** pending; the desk runs it. The
-  last whole-tree review was of `4d465c8` (2 findings, fixed in round 7).
-- **The error classifier is a heuristic.** Wordings it misses or over-matches
-  are listed in `fixes.md` (round 7); none is a CLI wording the tests know.
+- **The error classifier is a heuristic.** It reads the wording of an error,
+  so a crash whose text contains a login or limit word can stop the queue
+  early (exit 4, nothing scored); the categories in the judgments file show
+  which it was. Wordings it misses or over-matches are listed in `fixes.md`
+  (round 7) and the last whole-tree review.
 - **Unbiasedness of recall:** checked, and it fails (above). No claim of
   unbiased recall is made.
 - **`fetch.sh` from an empty directory** was last walked on `d46b13d`; on

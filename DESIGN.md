@@ -189,7 +189,12 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     login ("Invalid API key", "/login", "Not logged in", unauthorized,
     forbidden, auth); a message that also names a rate or usage limit counts
     as the limit. When the CLI exits nonzero without a JSON reply, its stdout
-    and stderr are classified together. In `claude-run` each record carries
+    and stderr are classified together. This classification reads the
+    wording of an error, so it is a heuristic: a crash whose text happens to
+    contain one of these words (a stack frame in an `auth/` or `oauth.js`
+    module, say) can be read as a login or limit error. It errs toward
+    stopping: the queue stops early with exit 4 and nothing is scored. The
+    recorded error categories in the judgments file show which it was. In `claude-run` each record carries
     the config hash (rubric, model, effort, flags, round), and a key counts as
     judged only under the current config: after an edit, a tuning round is
     judged again, and a tuning record without a hash (written before records

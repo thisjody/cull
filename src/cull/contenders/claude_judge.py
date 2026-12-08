@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import statistics
 import subprocess
 import tempfile
@@ -203,11 +204,21 @@ def score(responsive: bool, confidence: float) -> float:
     return float(confidence) if responsive else 100.0 - float(confidence)
 
 
-def _kind(text: str) -> str:
+# A failed login, as the CLI and the API word it: "Invalid API key · Please run /login",
+# "Not logged in", "API Error: 401 ...", an expired OAuth token, an authentication_error.
+_AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden", "auth")
+_AUTH_STATUS = re.compile(r"\b40[13]\b")
+
+
+def _kind(text: str, status: int | None = None) -> str:
+    if status in (401, 403):
+        return "auth"
     t = text.lower()
-    for k in ("rate limit", "usage limit", "overloaded", "429", "529", "timeout", "auth"):
+    for k in ("rate limit", "usage limit", "overloaded", "429", "529", "timeout"):
         if k in t:
             return k.replace(" ", "_")
+    if any(k in t for k in _AUTH_PHRASES) or _AUTH_STATUS.search(t):
+        return "auth"
     return "other"
 
 
@@ -242,7 +253,8 @@ def parse_reply(stdout: str, expected_model: str | None = MODEL, accept_v0: bool
         # The CLI caches the prompt, so input_tokens alone is only the uncached tail.
         j.prompt_tokens = j.input_tokens + (j.cache_read_tokens or 0) + (j.cache_creation_tokens or 0)
     if d.get("is_error") or d.get("subtype") != "success":
-        j.error = f"cli_error:{_kind(str(d.get('result', '')) + ' ' + str(d.get('api_error_status', '')))}"
+        status = d.get("api_error_status")
+        j.error = f"cli_error:{_kind(str(d.get('result', '')) + ' ' + str(status or ''), status if isinstance(status, int) else None)}"
         return j
     if expected_model and j.model != expected_model:
         j.error = "model_mismatch"  # j.model keeps the reported id

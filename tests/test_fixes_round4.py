@@ -168,13 +168,16 @@ def test_fetch_decompresses_when_the_qrels_file_is_missing(tmp_path):
 
 
 def test_fetch_never_decompresses_an_unverified_gz(tmp_path):
-    """Guard: a .gz that fails its digest leaves the decompressed file as it was."""
+    """Guard: a .gz that fails its digest is never decompressed. Since round 6 the earlier
+    decompressed file is removed too (raw/ keeps judgments only from a verified .gz)."""
     scripts, data, raw, env = _fetch_env(tmp_path)
     good = (raw / "qrels.t10legallearn").read_bytes()
     (raw / "qrels.t10legallearn.gz").write_bytes(gzip.compress(b"other judgments\n", mtime=0))
     r = _fetch(scripts, data, env)
     assert r.returncode != 0 and "qrels.t10legallearn.gz" in r.stdout + r.stderr
-    assert (raw / "qrels.t10legallearn").read_bytes() == good
+    assert not (raw / "qrels.t10legallearn").exists()
+    assert not any(b"other judgments" in f.read_bytes() for f in raw.rglob("*") if f.is_file() and f.suffix != ".gz")
+    assert good  # the fixture had a decompressed file before the run
 
 
 # ---------------------------------------------------------------- 4: a failed login is an auth error

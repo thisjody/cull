@@ -7,6 +7,28 @@ was warm (the sync took seconds); a cold install was not timed. MLflow pointed a
 `MLFLOW_TRACKING_URI`, which the README documents. The data directory did not exist before the run:
 `fetch.sh` downloaded everything again.
 
+## Final walk on the ship code, commit 8aadef3 (2026-12-08 06:22-07:08Z)
+
+Fresh clone of 8aadef3 from a bundle of every ref (runtime-identical to c25424f), on specter-lid, job
+`job-cull-final` (a system unit). The README followed as written: `uv sync --extra dev --extra track`,
+then `scripts/fetch.sh` into a data directory that did not exist (a fresh download), then parse,
+coverage, fakes and bm25 with `CULL_DATA` and a fresh SQLite `MLFLOW_TRACKING_URI`.
+
+| Step | Exit | Did it do what the README says? |
+|---|---|---|
+| `uv sync --extra dev --extra track` | 0 | yes |
+| `bash scripts/fetch.sh <new dir>` | 0 | yes: every file downloaded, "digests match SHA256SUMS.expected", NIST calc1.c and calc2.c match the mirror |
+| same, on a copy with one byte appended to `seed.csv` | 1 | yes: `seed.csv` moved to `raw/rejected/`, the ERROR line |
+| `cull parse` | 0 | yes |
+| `cull coverage` | 0 | yes |
+| `cull fakes` | 0 | yes |
+| `cull bm25` | 0 | yes: BM25 recall@20k 0.628 / 0.494 / 0.292 and NIST's toolkit 0.617 / 0.498 / 0.317 (206 / 201 / 202), identical to the recorded results; nothing named calc1, calc2, pre, joined or summary in `/tmp` afterwards |
+| property tests, `--hypothesis-profile=gate --hypothesis-seed=0` | 0 | 5 passed, 3 xfailed (strict), 2,000 examples per property |
+| suite, CI extras, no `CULL_DATA` | 0 | 249 passed, 12 skipped, 3 xfailed |
+
+No output of these steps contains email text (checked for addresses and the corpus name).
+History secret scan of the same bundle: gitleaks 8.21.2, 96 commits, no leaks.
+
 ## BM25 + NIST and fetch re-walk, commit b432532 (2026-12-08 02:52-03:01Z)
 
 Round 6 changed how NIST's toolkit runs (digests checked first; a copy whose `/tmp/` paths point at a

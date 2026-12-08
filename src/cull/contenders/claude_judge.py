@@ -207,7 +207,7 @@ def score(responsive: bool, confidence: float) -> float:
 # A failed login, as the CLI and the API word it: "Invalid API key · Please run /login",
 # "Not logged in", "API Error: 401 ...", an expired OAuth token, an authentication_error.
 _AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden", "auth")
-_AUTH_STATUS = re.compile(r"\b40[13]\b")
+_AUTH_STATUS = re.compile(r"(?:api error|status)[: ]+40[13]\b")  # "API Error: 401 ...", not any 401 in the text
 
 
 def _kind(text: str, status: int | None = None) -> str:

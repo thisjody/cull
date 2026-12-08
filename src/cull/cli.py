@@ -907,12 +907,6 @@ def cmd_claude_run(args) -> None:
         ids = J.tuning_ids(tune, TUNE_PER_LABEL, TUNE_SAMPLE_SEED)
         J.check_pilot(ids, heldout)
         labels = {i: tune[i] for i in ids}
-        if args.round >= 1:
-            for t in D.TOPICS:
-                v = vaults[t]["vault"]
-                recorded = [e for e in v.events() if e.get("event") == "tune" and e.get("config_hash") == ch]
-                if not recorded:
-                    v.record_tune(cfg, note=f"round {args.round}: the 'merely shares words' sentence")
         jpath = jroot / f"tune_r{args.round}.jsonl"
     elif args.phase == "heldout":
         keys = {}
@@ -970,6 +964,16 @@ def cmd_claude_run(args) -> None:
         jpath = jroot / "test.jsonl"
 
     texts, tok_rev = _claude_texts(ids)
+    if args.phase == "tune":
+        # The judgments file first, then the ledger record: a run that dies after the record is a
+        # started round to the held-out gate, never a round the ledger lists and the gate can't see.
+        jpath.touch()
+        if args.round >= 1:
+            for t in D.TOPICS:
+                v = vaults[t]["vault"]
+                recorded = [e for e in v.events() if e.get("event") == "tune" and e.get("config_hash") == ch]
+                if not recorded:
+                    v.record_tune(cfg, note=f"round {args.round}: the 'merely shares words' sentence")
     jobs = [(i, systems[int(i.split(":", 1)[0])], texts[i]) for i in ids]
     max_new = None
     if args.phase == "test" and not args.past_usage_check:

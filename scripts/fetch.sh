@@ -4,8 +4,8 @@
 #   bash scripts/fetch.sh [DATA_DIR]        (default: ~/scratch/cull-data)
 #
 # Downloads into DATA_DIR/raw/<file>, then exits nonzero (with those six files' digests in
-# DATA_DIR/SHA256SUMS) unless the six files the results use match
-# scripts/SHA256SUMS.expected; then decompresses the verified
+# DATA_DIR/SHA256SUMS, and each failing file moved to DATA_DIR/raw/rejected/) unless the six
+# files the results use match scripts/SHA256SUMS.expected; then decompresses the verified
 # judgments (always, replacing any earlier copy), writes DATA_DIR/SHA256SUMS (one line per
 # file), and exits nonzero unless NIST's own calc1.c and calc2.c match the mirror's.
 # Re-running skips downloads already present; delete a file to fetch it again.
@@ -46,7 +46,17 @@ EXPECTED="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/SHA256SUMS.expected"
 if ! (cd "$RAW" && sha256sum --quiet --strict -c "$EXPECTED"); then
   (cd "$RAW" && sha256sum edrmv2txt-v2.tar.bz2 qrels.t10legallearn.gz seed.csv dolegal10eval calc1.c calc2.c) \
     | tee "$DATA/SHA256SUMS"
-  echo "ERROR: downloaded files do not match $EXPECTED (listed above); delete them and fetch again, or stop" >&2
+  # Each file that fails its digest leaves raw/ (to raw/rejected/), so raw/ never holds an
+  # unverified file under its real name; a rerun fetches it again.
+  while read -r want name; do
+    [ -e "$RAW/$name" ] || continue
+    if [ "$(sha256sum "$RAW/$name" | cut -d' ' -f1)" != "$want" ]; then
+      mkdir -p "$RAW/rejected"
+      mv -f "$RAW/$name" "$RAW/rejected/$name"
+      echo "moved aside: $name -> raw/rejected/$name" >&2
+    fi
+  done < "$EXPECTED"
+  echo "ERROR: downloaded files do not match $EXPECTED (listed above); the failing ones are in $RAW/rejected/; run again to fetch them again, or stop" >&2
   exit 1
 fi
 echo "digests match SHA256SUMS.expected"

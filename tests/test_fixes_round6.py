@@ -78,6 +78,15 @@ def test_scratch_dir_is_private_and_inside_the_workdir(tmp_path, monkeypatch):
     assert Path(where).parent == work.resolve()
 
 
+def test_a_script_still_naming_tmp_after_the_rewrite_is_refused(tmp_path, monkeypatch):
+    """Only "/tmp/" paths are rewritten; a bare /tmp (cd /tmp) would escape the scratch dir."""
+    script = "#!/bin/bash\ntouch ran\ncd /tmp\nB=$2\necho ok > $OLDPWD/$B.table\n"
+    raw, qrels, run, work = _toolkit(tmp_path, monkeypatch, script)
+    with pytest.raises(Exception, match="/tmp"):
+        nist.run_toolkit(raw, qrels, run, work)
+    assert not (work / "ran").exists()
+
+
 @pytest.mark.parametrize("name", ["calc1.c", "dolegal10eval"])
 def test_a_tampered_toolkit_file_is_refused(tmp_path, monkeypatch, name):
     script = "#!/bin/bash\ntouch ran\nB=$2\necho ok > $B.table\n"

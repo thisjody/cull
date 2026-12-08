@@ -5,35 +5,38 @@ and what was not checked. Evidence is in `verification/results/`. Everything
 ran on a Linux box (Debian 12, 8 vCPU, Python 3.11.2, uv 0.13.7), not on a
 laptop.
 
-**Tested commit: `f7b00ef`.** It carries the fixes from a fifth review round
-(a blind whole-tree review of `d4cb9ac`, four findings, all in the Claude
-judging runner), which changed `src/cull/cli.py`,
-`src/cull/contenders/claude_judge.py`, DESIGN and the README's test counts;
-`fixes.md` (round 5) lists each finding, its test shown red on the old code
-and green on the new, and its fix commit. `f7b00ef` differs from `bc8b665`
-only in the README's test counts (`src/`, `scripts/`, `tests/`, the lock file
-and `pyproject.toml` byte-identical), so the fault injection ran on `bc8b665`,
-and the suites ran again on `f7b00ef`. The final results were produced by
-earlier commits (below); the estimator has not changed since the
-`recheck.txt` re-run. Commits after `f7b00ef` add only this file and
-`verification/`.
+**Tested commit: `4d465c8`.** It carries the fixes for the one finding of a
+security scan (claude-security, whole repo, `6367b74`: NIST's toolkit ran with
+fixed `/tmp` paths, the caller's whole environment and no digest check; `fetch.sh`
+left failing files in `raw/`), two fixes from the desk review of that fix, and a
+README line; they changed `src/cull/nist.py`, the start of `cmd_bm25` in
+`src/cull/cli.py`, `scripts/fetch.sh`, DESIGN and the README. `fixes.md`
+(round 6) lists each finding, its test shown red on the old code and green on
+the new, and its fix commit. `4d465c8` differs from `b432532` only in tests
+(`5c62af9`, a round-4 guard updated to round 6's behavior) and the README's test
+counts (`src/`, `scripts/`, the lock file and `pyproject.toml` byte-identical),
+so the BM25/NIST and fetch re-walks ran on `b432532`, and the suites and fault
+injection ran again on `4d465c8`. The final results were produced by earlier
+commits (below); the estimator has not changed since the `recheck.txt` re-run.
+Commits after `4d465c8` add only this file and `verification/`.
 
 ## Checks
 
 | Check | Result | Commit | Evidence |
 |---|---|---|---|
-| Suite, CI's extras (`dev dense track claude`), no `CULL_DATA` | PASS: 184 passed, 12 skipped, 3 xfailed (strict). The skips are the 12 `data` tests (4 pass rules x 3 requests). The xfails are the three estimator limits below. With the README's install line (`dev track`): 92 passed, 47 skipped (the 12 `data` tests and 35 needing judge-kit or torch), 3 xfailed, as the README says. | f7b00ef | `suite.txt` |
-| Review fixes, each test red on the old code, then green (row k) | PASS: round 5's 4 findings fixed, each with its test committed first (`c726a36`); 10 tests red on `d4cb9ac`'s code (4 guards passed, as written), all 14 green on `bc8b665`. Round 4's 6 findings and 3 desk-review findings fixed, each with its test committed first; 13 tests red on `c7aa417`'s code (6 guards passed, as written), 1 more red on `c7aa417`'s, the 6 desk-review tests red on `4724fb4`'s; all 26 green on `f716026`. Rounds 1-3 as recorded. | c726a36..f7b00ef (round 5) | `fixes.md` |
-| Faults injected, guarding tests shown red | PASS: 73 of 75 mutants red on the mutant and green on the unmodified tree, 2 equivalent (T2, K2, as before), no other survivors. Round 4's 63 re-run on the changed code, plus 12 for round 5's fixes, each red. | bc8b665 (runtime-identical to f7b00ef) | `fakes_red.md` |
-| Property test of the estimator, 2,000 examples per property | **FAIL as planned.** The pre-written criterion included "the weighted estimate of recall is unbiased within tolerance". It failed, as first written and on a narrowed domain, and the claim was cut. The four properties that back the remaining claims pass at 2,000 examples each: exact at full judgment, R_hat unbiased, recall in [0, 1] and monotone in k, and the paired difference equal to the difference on the same resamples (now with exact ties of a rank with k included). | 31c66c0 (estimator and property tests byte-identical at f7b00ef; history: 7ed8369, 857102a, 7f0d625, 4429eb7) | `property.txt` |
-| Recorded results against the fixed estimator | PASS: `compare` re-run from the saved scores: 1,513 numbers, largest difference 3.3e-16 (summation order), every verdict identical. `coverage-sim` re-run: all 85 numbers identical. | 31c66c0 (estimator identical at f7b00ef) | `recheck.txt` |
+| Suite, CI's extras (`dev dense track claude`), no `CULL_DATA` | PASS: 197 passed, 12 skipped, 3 xfailed (strict). The skips are the 12 `data` tests (4 pass rules x 3 requests). The xfails are the three estimator limits below. With the README's install line (`dev track`): 105 passed, 47 skipped (the 12 `data` tests and 35 needing judge-kit or torch), 3 xfailed, as the README says. | 4d465c8 | `suite.txt` |
+| Review fixes, each test red on the old code, then green (row k) | PASS: round 6's 5 scan findings and 2 desk-review findings fixed, each with its test committed first (`60f4695`, `db1f87e`, `bafeb3e`); 13 tests red on `f7b00ef`'s code, the 2 desk-review tests also red on `db1f87e`'s, all 13 green on `b432532`. Rounds 1-5 as recorded. | 60f4695..4d465c8 (round 6) | `fixes.md` |
+| Faults injected, guarding tests shown red | PASS: round 6's 15 mutants red on the mutant and green on the unmodified tree (`b432532`, again on `4d465c8`); round 4's six `fetch.sh` mutants re-run on `4d465c8`: 5 red, F5 now equivalent (round 6 removes the decompressed file it writes, before exit 1). Earlier: 73 of 75 red on `bc8b665`, 2 equivalent (T2, K2); the other 69 target lines round 6 did not change. | 4d465c8 (round 6); bc8b665 | `fakes_red.md` |
+| Property test of the estimator, 2,000 examples per property | **FAIL as planned.** The pre-written criterion included "the weighted estimate of recall is unbiased within tolerance". It failed, as first written and on a narrowed domain, and the claim was cut. The four properties that back the remaining claims pass at 2,000 examples each: exact at full judgment, R_hat unbiased, recall in [0, 1] and monotone in k, and the paired difference equal to the difference on the same resamples (now with exact ties of a rank with k included). | 31c66c0 (estimator and property tests byte-identical at 4d465c8; history: 7ed8369, 857102a, 7f0d625, 4429eb7) | `property.txt` |
+| Recorded results against the fixed estimator | PASS: `compare` re-run from the saved scores: 1,513 numbers, largest difference 3.3e-16 (summation order), every verdict identical. `coverage-sim` re-run: all 85 numbers identical. | 31c66c0 (estimator identical at 4d465c8) | `recheck.txt` |
+| Desk review of round 6's fix diff `6367b74..db1f87e` (lenses: bug scan with the attack list; history and earlier rounds' findings; code comments and docs; no CLAUDE.md in this repo), and a blind read of the review-fix diff `db1f87e..b432532` | Two findings fixed with tests first (`cull bm25` refused a bad toolkit only after the index build, as a traceback; a decompressed qrels was left in `raw/` after a failed check); one comment corrected; three low-confidence items kept, with reasons (`fixes.md`, round 6). The blind read found no regression. | db1f87e, b432532 | `fixes.md` |
 | Desk review of round 5's fix diff `62937f0..bc8b665` (lenses: bug scan with the attack list; history and earlier rounds' findings; code comments and DESIGN) | No finding scored 80 or more; three low-confidence items kept, with reasons (`fixes.md`, round 5). | bc8b665 | `fixes.md` |
 | Desk review of the fix diff `c7aa417..4724fb4` (lenses: bug scan, history, earlier rounds' findings, comments and docs; the CLAUDE.md lens had no CLAUDE.md in this repo), and a blind read of the follow-up diff `4724fb4..f716026` | Stale README counts (fixed, `d4cb9ac`); three code items fixed with tests first (a torn tuning-results file crashed the held-out gate; any 401/403 in error text counted as auth; `fetch.sh` left a stale `SHA256SUMS` on a mismatch); docs mismatches fixed; three items kept, with reasons (`fixes.md`, round 4). The follow-up read found no regression. | 4724fb4, f716026 | `fixes.md` |
-| Secret scan of the full history (gitleaks 8.21.2), and email-like content in every added line | PASS: 70 commits, no leaks found. No added line contains an email address; the only lines naming email header patterns are the earlier descriptions of this scan. | full history to 3296c40 (this file's evidence commit for f7b00ef); the commit adding `gitleaks.txt` itself not scanned | `gitleaks.txt` |
-| Fresh clone, README followed: fetch, parse, coverage, fakes, BM25 with NIST's toolkit | PASS on d46b13d (2026-12-07): a fresh download (`fetch.sh` exit 0, every digest and both NIST cross-checks matching), a one-byte tamper refused, and the BM25 recall (0.628 / 0.494 / 0.292) and NIST's recall (0.617 / 0.498 / 0.317) matching the recorded results to the printed digit; every README command did what it says. **Fetch re-walked on f716026** (round 4 changed `fetch.sh`): against the existing verified download (hardlinked), exit 0, `SHA256SUMS` byte-identical to the recorded one, the qrels re-decompressed from the `.gz`; a stale decompressed qrels replaced; a tampered `seed.csv` and a tampered `.gz` refused, the bad `.gz` never decompressed. parse, coverage, fakes and BM25 not re-run on f716026 (round 4 did not change them). Round 5 changed only the Claude runner (`fetch.sh` and the walked commands unchanged); nothing was re-walked on f7b00ef. | d46b13d; fetch f716026 | `walkthrough.md` |
+| Secret scan of the full history (gitleaks 8.21.2), and email-like content in every added line | PASS: 70 commits, no leaks found. No added line contains an email address; the only lines naming email header patterns are the earlier descriptions of this scan. | full history to 3296c40 (the evidence commit for f7b00ef); the commit adding `gitleaks.txt` and round 6's commits (`60f4695..4d465c8` and their evidence) not scanned | `gitleaks.txt` |
+| Fresh clone, README followed: fetch, parse, coverage, fakes, BM25 with NIST's toolkit | PASS on d46b13d (2026-12-07): a fresh download (`fetch.sh` exit 0, every digest and both NIST cross-checks matching), a one-byte tamper refused, and the BM25 recall (0.628 / 0.494 / 0.292) and NIST's recall (0.617 / 0.498 / 0.317) matching the recorded results to the printed digit; every README command did what it says. **BM25 + NIST and fetch re-walked on b432532** (round 6 changed both; runtime-identical to 4d465c8), against the existing verified download (hardlinked): BM25 0.628 / 0.494 / 0.292 and NIST 0.617 / 0.498 / 0.317 unchanged (NIST's values identical, ours within 1.1e-16), no toolkit file written to `/tmp`; `fetch.sh` exit 0 with `SHA256SUMS` byte-identical; a tampered `seed.csv` refused (exit 1), moved to `raw/rejected/`, no decompressed qrels left; a rerun re-fetched it and passed. parse, coverage and fakes not re-run since d46b13d. | d46b13d; BM25/NIST and fetch b432532 | `walkthrough.md` |
 | README and DESIGN numbers against the result files | PASS: every number in the Results section is in `numbers.txt`, generated from the result files (sha256 of each listed); the recheck shows the fixed estimator reproduces them. | 4429eb7, rechecked 31c66c0 | `numbers.txt`, `recheck.txt` |
-| **Security scan (claude-security)** | **PENDING on f7b00ef.** The desk runs it (diff scope from the last scan, or wider), after Jody's go. | - | - |
-| **Whole-tree blind review of the ship commit** | **PENDING on f7b00ef.** The desk runs it. The last blind whole-tree review was of `d4cb9ac`; its four findings are fixed here. | - | - |
+| **Security scan (claude-security)** | Whole repo, `6367b74`: 1 MEDIUM (2 of 2 verifiers), fixed in `7136590`, `36929fa` (round 6; with `9da6d8d`, `b432532` from its desk review). **Diff scan of `6367b74..4d465c8`: PENDING**, the desk runs it. | 6367b74 | `fixes.md` (round 6) |
+| **Whole-tree blind review of the ship commit** | **PENDING on 4d465c8.** The desk runs it. The last blind whole-tree review was of `d4cb9ac`; the desk review of round 6's fix diff found two items, both fixed (`fixes.md`, round 6). | - | - |
 
 ## What the checks found
 
@@ -118,8 +121,9 @@ Pre-registration timing, from git and the run logs:
 
 ## What isn't covered
 
-- **Security scan of `f7b00ef`:** pending; the desk runs it.
-- **Whole-tree blind review of `f7b00ef`:** pending; the desk runs it. The
+- **Diff security scan of `6367b74..4d465c8`:** pending; the desk runs it.
+  The whole-repo scan of `6367b74` found 1 MEDIUM, fixed in round 6.
+- **Whole-tree blind review of `4d465c8`:** pending; the desk runs it. The
   last whole-tree review was of `d4cb9ac`.
 - **Unbiasedness of recall:** checked, and it fails (above). No claim of
   unbiased recall is made.

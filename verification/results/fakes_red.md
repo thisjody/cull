@@ -126,3 +126,40 @@ $ same two tests on 4429eb7 (unmodified)
 2 passed, 1 warning in 42.64s
 ```
 
+
+## Round 6 (security scan of 6367b74): faults injected into the changed code
+
+Tested commit `b432532` (runtime-identical to `5c62af9`: `src/`, `scripts/`, the lock file and
+`pyproject.toml` byte-identical). Same method as above: each fault injected into a copy of the tree on
+specter-lid (never committed), its `src/` first on `sys.path` (checked per mutant), the guarding tests run
+against the copy, then against the unmodified tree. Runner: `mutants_r6.py` (desk scratch, not shipped).
+
+| Mutant (injected fault) | Guarding tests | Result | On the mutant | Unmodified |
+|---|---|---|---|---|
+| `D1-digests-not-compared` in `src/cull/nist.py` | test_a_tampered_toolkit_file_is_refused | RED->GREEN | 2 failed | 2 passed |
+| `D2-missing-expected-file-allowed` in `src/cull/nist.py` | test_the_toolkit_is_refused_without_the_pinned_digests | RED->GREEN | 1 failed | 1 passed |
+| `D3-expected-file-wrong-place` in `src/cull/nist.py` | test_the_pinned_digests_are_found_in_the_repo | RED->GREEN | 1 failed | 1 passed |
+| `R1-no-tmp-rewrite` in `src/cull/nist.py` | test_planted_tmp_files_are_never_used<br>test_scratch_dir_is_private_and_inside_the_workdir | RED->GREEN | 2 failed | 2 passed |
+| `R2-scratch-outside-workdir` in `src/cull/nist.py` | test_scratch_dir_is_private_and_inside_the_workdir | RED->GREEN | 1 failed | 1 passed |
+| `R3-scratch-world-writable` in `src/cull/nist.py` | test_scratch_dir_is_private_and_inside_the_workdir | RED->GREEN | 1 failed | 1 passed |
+| `R4-no-leftover-tmp-check` in `src/cull/nist.py` | test_a_script_still_naming_tmp_after_the_rewrite_is_refused | RED->GREEN | 1 failed | 1 passed |
+| `R5-original-copied-not-rewrite` in `src/cull/nist.py` | test_planted_tmp_files_are_never_used | RED->GREEN | 1 failed | 1 passed |
+| `V1-full-environment` in `src/cull/nist.py` | test_the_toolkit_gets_a_minimal_environment | RED->GREEN | 1 failed | 1 passed |
+| `V2-no-lc-all` in `src/cull/nist.py` | test_the_toolkit_gets_a_minimal_environment | RED->GREEN | 1 failed | 1 passed |
+| `F1-failing-file-left-in-raw` in `scripts/fetch.sh` | test_fetch_moves_a_file_that_fails_its_digest_out_of_raw | RED->GREEN | 2 failed | 2 passed |
+| `F2-every-file-moved` in `scripts/fetch.sh` | test_fetch_moves_a_file_that_fails_its_digest_out_of_raw | RED->GREEN | 2 failed | 2 passed |
+| `F3-failing-digest-not-written` in `scripts/fetch.sh` | test_fetch_moves_a_file_that_fails_its_digest_out_of_raw | RED->GREEN | 2 failed | 2 passed |
+| `B1-bm25-checks-late` in `src/cull/cli.py` | test_bm25_refuses_a_tampered_toolkit_before_any_work | RED->GREEN | 1 failed | 1 passed |
+| `F4-decompressed-qrels-kept` in `scripts/fetch.sh` | test_fetch_removes_the_decompressed_qrels_when_a_digest_fails | RED->GREEN | 1 failed | 1 passed |
+
+15 of 15 mutants RED->GREEN, no survivors (run on `b432532`, and again on `4d465c8`, which adds only the
+README's counts: 15 of 15 again).
+
+Round 4's six `fetch.sh` mutants (F1-F6 above, same injected faults and guarding tests) were re-run on
+`4d465c8` (runner `mutants_fetch_old.py`, desk scratch): 5 RED->GREEN; **F5-decompress-before-verify
+SURVIVED, now equivalent**: it decompresses the bad `.gz` before the digest check, and round 6's failure
+branch (R2) then removes the decompressed file before exit 1, so the end state equals the unmodified
+tree's (the bad content exists in `raw/` only while the script runs). Its guard,
+`test_fetch_never_decompresses_an_unverified_gz`, now checks that end state. The other 69 mutants
+above target `estimator.py`, `hybrid.py`, `linear.py`, `claude_judge.py` and `cli.py` lines round 6 did
+not change, and were not re-run.

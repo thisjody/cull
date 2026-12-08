@@ -270,3 +270,78 @@ Green (`tests/test_fixes_round5.py` on `bc8b665`):
 ```
 14 passed, 1 warning in 83.79s (0:01:23)
 ```
+
+# Round 6: the security scan's finding, each test shown red, then green
+
+Source: a claude-security whole-repo scan of `6367b74` (one MEDIUM finding, 2 of 2 verifiers), then a
+desk review (bug scan, history and earlier rounds, comments and docs; no CLAUDE.md in this repo) of
+the fix diff `6367b74..db1f87e`, and a blind read of the review-fix diff `db1f87e..b432532`. Every
+test was committed before its fix (`60f4695`, `db1f87e`, `bafeb3e`). Everything ran on specter-lid
+(Debian 12, Python 3.11.2), job `job-cull-fix6-b432532`, CI extras (`dev dense track claude`).
+
+**Red run:** `tests/test_fixes_round6.py` as at `5c62af9` against `f7b00ef`'s code (`git archive f7b00ef`,
+`tests/` replaced): 13 failed, 0 passed. The two desk-review tests also against `db1f87e`'s code (the
+code before their fixes): 2 failed. **Green:** the same file on `b432532`: 13 passed. The full suite on
+`4d465c8` (runtime-identical to `b432532`; adds the README's counts) is in `suite.txt`.
+
+| # | Finding | Test (tests/test_fixes_round6.py) | Red on the old code | Fix |
+|---|---|---|---|---|
+| 1 | `run_toolkit` ran NIST's `dolegal10eval` as published: it compiles to and reads fixed `/tmp` paths (`/tmp/calc1`, `/tmp/calc2`, `/tmp/pre`, `/tmp/joined`, `/tmp/summary`), so on a shared host another local user could pre-plant them and run code as the operator or alter the cross-check | `test_planted_tmp_files_are_never_used` (a planted, non-writable `/tmp` binary and data file); `test_scratch_dir_is_private_and_inside_the_workdir`; `test_a_script_still_naming_tmp_after_the_rewrite_is_refused` | `'PLANTED\nTAMPERED\n' == 'genuine\ngenuine-pre\n'`; `'1777' == '700'`; `DID NOT RAISE` | `7136590`: the copy that runs has every `/tmp/` replaced by `./scratch-XXXX/` (a `mkdtemp` dir, 0700, inside the work dir, removed afterwards; cwd is the work dir), and is refused if `/tmp` is still named; the download in `raw/` is never edited |
+| 2 | The toolkit subprocess got the whole `os.environ` (which may hold `CLAUDE_CODE_OAUTH_TOKEN`) | `test_the_toolkit_gets_a_minimal_environment` | `'secret=s3cre...s3cret lc=C' == 'secret=absen...absent lc=C'` | `7136590`: PATH, HOME, `LC_ALL=C`, TMPDIR (the scratch dir) only |
+| 3 | `run_toolkit` never checked the toolkit against `scripts/SHA256SUMS.expected` (only `fetch.sh` did) | `test_a_tampered_toolkit_file_is_refused[calc1.c]`, `[dolegal10eval]`; `test_the_toolkit_is_refused_without_the_pinned_digests`; `test_the_pinned_digests_are_found_in_the_repo` | `DID NOT RAISE` (x3); `AttributeError: ... no attribute 'EXPECTED_SUMS'` | `7136590`: each file is read once, its sha256 checked against the pinned digest, and those same bytes written to the work dir; a mismatch or a missing digests file is refused (`ToolkitRefused`, names and counts only) |
+| 4 | `fetch.sh` left files that failed verification in `raw/` under their real names | `test_fetch_moves_a_file_that_fails_its_digest_out_of_raw[seed.csv]`, `[calc1.c]` | `assert not True` (the file still in `raw/`) | `36929fa`: each failing file is moved to `raw/rejected/`, after `SHA256SUMS` is written; still exit 1; a rerun fetches it again |
+| 5 | README: the claude-pilot note's sync line (`--extra claude --extra dense --extra track`) drops `dev`, so a later `uv run pytest` fails | `test_readme_claude_extras_keep_dev` | `assert ('--extra dev' in ...)` | `cd0e140` |
+| R1 | Desk review (history lens): `cull bm25` reached the refusal only after the index build and scoring, as a traceback | `test_bm25_refuses_a_tampered_toolkit_before_any_work` | `FileNotFoundError` (qrels read first, on both `f7b00ef` and `db1f87e`) | `9da6d8d`: the digest check runs first and exits with the refusal's message |
+| R2 | Desk review (history lens): after a `.gz` failed its digest, the earlier decompressed `raw/qrels.t10legallearn` stayed in `raw/` under its real name | `test_fetch_removes_the_decompressed_qrels_when_a_digest_fails` | `assert not True` (on `db1f87e`) | `b432532`: the failure branch removes the decompressed qrels (it is re-made from the verified `.gz` on the next good run) |
+
+The round-4 guard `test_fetch_never_decompresses_an_unverified_gz` asserted the earlier decompressed
+qrels was kept as it was; R2 changes that on purpose, and the guard now asserts that no decompressed
+qrels is left and the bad `.gz`'s content appears nowhere in `raw/` (`5c62af9`). It failed on
+`b432532` with its old assertion (the suites of job `b432532`: 1 failed), then passed on `5c62af9`.
+
+Desk-review items not changed, with the reason (none scored 80 or more):
+- `fetch.sh` (bug-scan lens, confidence ~25): if a pinned file is missing outright while another
+  fails, the `sha256sum` listing exits nonzero under `pipefail` before the rejected/ move, leaving the
+  failing file in place. The download loop re-fetches any missing or empty file first, so the case
+  needs a file deleted between the download loop and the check; the script still exits nonzero.
+  Pre-existing line.
+- A stale `.table` from an earlier good run survives a later failed toolkit run in the same work dir
+  (bug-scan lens, ~15): `cmd_bm25` doesn't catch the error, so it never reads the table.
+- The comment on the rewrite said the `mkdtemp` name is "letters, digits and _" (comments lens, ~10):
+  it also has `-` (the prefix); corrected in `9da6d8d`.
+- The test file's docstring cites this round in `fixes.md` (comments lens): this section.
+
+Gate block on the final diff `6367b74..4d465c8`: the desk review above. The claude-security diff scan
+was NOT run: it needs the Workflow tool, which the fixing agent (a subagent) does not have; the desk runs it.
+
+## Round 6 run summaries
+
+Red (tests as at `5c62af9`, against `f7b00ef`'s code):
+```
+FAILED tests/test_fixes_round6.py::test_planted_tmp_files_are_never_used
+FAILED tests/test_fixes_round6.py::test_scratch_dir_is_private_and_inside_the_workdir
+FAILED tests/test_fixes_round6.py::test_a_script_still_naming_tmp_after_the_rewrite_is_refused
+FAILED tests/test_fixes_round6.py::test_a_tampered_toolkit_file_is_refused[calc1.c]
+FAILED tests/test_fixes_round6.py::test_a_tampered_toolkit_file_is_refused[dolegal10eval]
+FAILED tests/test_fixes_round6.py::test_the_toolkit_is_refused_without_the_pinned_digests
+FAILED tests/test_fixes_round6.py::test_the_pinned_digests_are_found_in_the_repo
+FAILED tests/test_fixes_round6.py::test_the_toolkit_gets_a_minimal_environment
+FAILED tests/test_fixes_round6.py::test_fetch_moves_a_file_that_fails_its_digest_out_of_raw[seed.csv]
+FAILED tests/test_fixes_round6.py::test_fetch_moves_a_file_that_fails_its_digest_out_of_raw[calc1.c]
+FAILED tests/test_fixes_round6.py::test_readme_claude_extras_keep_dev
+FAILED tests/test_fixes_round6.py::test_bm25_refuses_a_tampered_toolkit_before_any_work
+FAILED tests/test_fixes_round6.py::test_fetch_removes_the_decompressed_qrels_when_a_digest_fails
+13 failed in 2.14s
+```
+
+Red, the two desk-review tests against `db1f87e`'s code:
+```
+FAILED tests/test_fixes_round6.py::test_bm25_refuses_a_tampered_toolkit_before_any_work
+FAILED tests/test_fixes_round6.py::test_fetch_removes_the_decompressed_qrels_when_a_digest_fails
+2 failed, 11 deselected in 1.96s
+```
+
+Green (`tests/test_fixes_round6.py` on `b432532`):
+```
+13 passed in 2.08s
+```

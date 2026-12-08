@@ -7,6 +7,33 @@ was warm (the sync took seconds); a cold install was not timed. MLflow pointed a
 `MLFLOW_TRACKING_URI`, which the README documents. The data directory did not exist before the run:
 `fetch.sh` downloaded everything again.
 
+## BM25 + NIST and fetch re-walk, commit b432532 (2026-12-08 02:52-03:01Z)
+
+Round 6 changed how NIST's toolkit runs (digests checked first; a copy whose `/tmp/` paths point at a
+private scratch dir; a minimal environment) and `fetch.sh`'s failure branch, so those two steps were
+walked again on `b432532` (`git archive`, every tracked file checked against git by sha256 on the box;
+runtime-identical to `5c62af9`). Both ran against the existing verified download
+(`~/scratch/cull-data`, fetched 2026-12-01), hardlinked into scratch data dirs so the original files
+were never written; MLflow pointed at a scratch SQLite file. Runner: `job.sh` (desk scratch), job
+`job-cull-fix6-b432532` on specter-lid.
+
+| Step | Exit | Did it do what the README says? |
+|---|---|---|
+| `uv run python -m cull bm25` | 0 | yes: index over 685,592 documents (412 s); NIST's toolkit ran (the same gcc warnings and `gzip: cullbm25A.gz: No such file or directory` on stderr as before) and printed its recall for each request; no `scratch-*` dir left in `nist/`; no `calc1`, `calc2`, `pre`, `joined` or `summary` written to `/tmp` during the run |
+| results against the recorded files | - | `nist_recall_at_20k`, `nist_n_ranked` and `nist_r_total` identical for all three requests; our estimates differ from the recorded ones by at most 1.1e-16 (9 of the 104 values in the two files, summation order; the estimator changed after the recorded run, see `recheck.txt`) |
+| `bash scripts/fetch.sh <dir>` on the verified download | 0 | yes: "digests match SHA256SUMS.expected", both NIST cross-checks match; `SHA256SUMS` byte-identical to the recorded one |
+| same, with one byte of `seed.csv` changed (a new file, never the hardlinked original) | 1 | yes: `seed.csv: FAILED`, "moved aside: seed.csv -> raw/rejected/seed.csv", the ERROR line; `raw/seed.csv` absent, `raw/rejected/` holds only `seed.csv`; no decompressed `qrels.t10legallearn` left in `raw/`; the other five verified files still in `raw/` |
+| same, run again | 0 | yes: `seed.csv` fetched again ("get ..."), every check passes, `SHA256SUMS` byte-identical to the recorded one |
+| the original download afterwards | - | untouched: `sha256sum -c` against its own `SHA256SUMS` passes (9 files) |
+
+| Request | BM25 recall@20k, re-run | Recorded | NIST toolkit, re-run | NIST, recorded |
+|---|---|---|---|---|
+| 206 | 0.6284 | 0.628 | 0.617 | 0.617 |
+| 201 | 0.4940 | 0.494 | 0.498 | 0.498 |
+| 202 | 0.2917 | 0.292 | 0.317 | 0.317 |
+
+parse, coverage and fakes were not re-run (round 6 did not change them).
+
 ## Fetch re-walk, commit f716026 (2026-12-08 00:08-00:10Z)
 
 Round 4 changed `fetch.sh` (it verifies the six digests first, then always decompresses

@@ -5,7 +5,8 @@
 #
 # Downloads into DATA_DIR/raw/<file>, then exits nonzero (with those six files' digests in
 # DATA_DIR/SHA256SUMS, and each failing file moved to DATA_DIR/raw/rejected/) unless the six
-# files the results use match scripts/SHA256SUMS.expected; then decompresses the verified
+# files the results use match scripts/SHA256SUMS.expected (and no decompressed judgments left in
+# raw/); then decompresses the verified
 # judgments (always, replacing any earlier copy), writes DATA_DIR/SHA256SUMS (one line per
 # file), and exits nonzero unless NIST's own calc1.c and calc2.c match the mirror's.
 # Re-running skips downloads already present; delete a file to fetch it again.
@@ -56,6 +57,8 @@ if ! (cd "$RAW" && sha256sum --quiet --strict -c "$EXPECTED"); then
       echo "moved aside: $name -> raw/rejected/$name" >&2
     fi
   done < "$EXPECTED"
+  # The decompressed judgments come only from a verified .gz: none is left beside a failed check.
+  rm -f "$RAW/qrels.t10legallearn" "$RAW/qrels.t10legallearn.part"
   echo "ERROR: downloaded files do not match $EXPECTED (listed above); the failing ones are in $RAW/rejected/; run again to fetch them again, or stop" >&2
   exit 1
 fi

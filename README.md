@@ -114,7 +114,10 @@ This downloads the corpus text (`edrmv2txt-v2.tar.bz2`, 596 MB), the judgments
 toolkit (`dolegal10eval`, `calc1.c`, `calc2.c`), plus NIST's `readme.txt` and the
 official 2010 results (`t10legallearn-results.zip`), into `<dir>/raw/`, and writes
 `<dir>/SHA256SUMS`. It exits nonzero unless these six files match the digests this
-project used (2026-12-01), which are committed in `scripts/SHA256SUMS.expected`:
+project used (2026-12-01), which are committed in `scripts/SHA256SUMS.expected`;
+a file that fails is moved to `<dir>/raw/rejected/`, so a rerun fetches it again.
+`cull bm25` checks NIST's three toolkit files against the same digests before it
+runs them:
 
 ```
 87ae04ed6eee7dc3902c88f0029c6996466e71887b9070605c770f7975c0c06b  edrmv2txt-v2.tar.bz2
@@ -149,8 +152,8 @@ uv run python -m cull dense-chunked  # dense, scored by each document's best win
 uv run python -m cull crossenc-prep --work W     # cross-encoder job inputs (seed rows, scored ids, their text)
 uv run python -m cull crossenc-run --work W      # train + score (needs --extra dense; a GPU is advised)
 uv run python -m cull crossenc-report --work W --usd-per-hour R   # estimates + MLflow (R: the job machine's rate)
-uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents, twice (needs --extra claude
-                                     # --extra dense --extra track, the Claude Code CLI and a login;
+uv run python -m cull claude-pilot   # step-9 pilot: Claude on 50 seed documents, twice (needs --extra dev
+                                     # --extra claude --extra dense --extra track, the Claude Code CLI and a login;
                                      # CULL_CLAUDE_BIN names the binary)
 uv run python -m cull claude-run --phase tune --round N     # Claude tuning round N on the tune split
 uv run python -m cull claude-run --phase heldout --round N  # the one sealed check (only the pre-registered pick)

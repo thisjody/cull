@@ -208,23 +208,30 @@ def score(responsive: bool, confidence: float) -> float:
 # "Not logged in", "API Error: 401 ...", an expired OAuth token, an authentication_error.
 # Words, not fragments: "auth" alone or in "OAuth", never inside "author-utils".
 _AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden")
-_AUTH_WORDS = re.compile(r"\b(?:o?auth|authentication(?:_error)?)\b")
+_AUTH_WORDS = re.compile(r"\b(?:o?auth|authenticat(?:e|ion)(?:_error)?|authori[sz]ation)\b")
 _AUTH_STATUS = re.compile(r"(?:api error|status)[: ]+40[13]\b")  # "API Error: 401 ...", not any 401 in the text
-# A limit code only in a status context ("API Error: 429 ...") or as the status itself, never
-# inside other numbers or text ("cli.js:4291:12", "read 1529 bytes").
-_LIMIT_STATUS = re.compile(r"(?:api error|status)[: ]+(429|529)\b")
+# A limit code only as the status itself or in a status context ("API Error: 429", "status code
+# 429", "HTTP 429", "Error: 529"), never inside other numbers or text ("cli.js:4291:12", "read 1529
+# bytes"). "Too Many Requests" is 429's reason phrase.
+_LIMIT_STATUS = re.compile(r"\b(?:error|status|status[ _]code|code|http)[: (=]*(429|529)\b")
 
 
-def _kind(text: str, status: int | None = None) -> str:
+def _kind(text: str, status: int | str | None = None) -> str:
+    if isinstance(status, str):  # the CLI's api_error_status, should it arrive as text
+        status = int(status) if status.strip().isdigit() else None
     if status in (401, 403):
         return "auth"
     t = text.lower()
-    for k in ("rate limit", "usage limit", "overloaded"):
+    for k in ("rate limit", "rate_limit", "usage limit", "overloaded"):
         if k in t:
             return k.replace(" ", "_")
+    if status in (429, 529):
+        return str(status)
     m = _LIMIT_STATUS.search(t)
-    if status in (429, 529) or m:
-        return str(status) if status in (429, 529) else m.group(1)
+    if m:
+        return m.group(1)
+    if "too many requests" in t:
+        return "429"
     if "timeout" in t:
         return "timeout"
     if any(k in t for k in _AUTH_PHRASES) or _AUTH_WORDS.search(t) or _AUTH_STATUS.search(t):
@@ -264,7 +271,7 @@ def parse_reply(stdout: str, expected_model: str | None = MODEL, accept_v0: bool
         j.prompt_tokens = j.input_tokens + (j.cache_read_tokens or 0) + (j.cache_creation_tokens or 0)
     if d.get("is_error") or d.get("subtype") != "success":
         status = d.get("api_error_status")
-        j.error = f"cli_error:{_kind(str(d.get('result', '')) + ' ' + str(status or ''), status if isinstance(status, int) else None)}"
+        j.error = f"cli_error:{_kind(str(d.get('result', '')) + ' ' + str(status or ''), status if isinstance(status, (int, str)) else None)}"
         return j
     if expected_model and j.model != expected_model:
         j.error = "model_mismatch"  # j.model keeps the reported id

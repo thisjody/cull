@@ -51,8 +51,7 @@ def _inputs(*names: str) -> dict[str, Path]:
 
 
 def _write_json(path: Path, obj) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, indent=2, default=float))
+    _write_atomic(path, json.dumps(obj, indent=2, default=float))  # results gate later phases: never torn
 
 
 def _samples(qrels: pd.DataFrame, seed: pd.DataFrame, exclude_seeds: bool = True) -> dict[int, E.Sample]:
@@ -924,7 +923,11 @@ def cmd_claude_run(args) -> None:
                 raise SystemExit(f"tuning round {n} was started but has no results file: rerun "
                                  f"`claude-run --phase tune --round {n}` (it resumes) before the held-out check")
             if f.exists():
-                rec = json.loads(f.read_text())
+                try:
+                    rec = json.loads(f.read_text())
+                except json.JSONDecodeError:
+                    raise SystemExit(f"tuning round {n}'s results file does not parse: rerun "
+                                     f"`claude-run --phase tune --round {n}` (it resumes) before the held-out check") from None
                 want = config_hash(J.judge_config(J.rubric_for_round(n), n))
                 if rec.get("config_hash") != want:
                     raise SystemExit(f"tuning round {n}'s results are for another config (config_hash "

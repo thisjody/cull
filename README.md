@@ -129,7 +129,8 @@ NIST's readme names the toolkit script `dolegal10`. That URL returns 404, so the
 script comes from the track coordinators' mirror, where it is named
 `dolegal10eval`. NIST still serves `calc1.c` and `calc2.c`; `fetch.sh` fetches
 them from NIST and exits nonzero if that fetch fails or either differs from the
-mirror's copy.
+mirror's copy. A rerun skips downloads already present but always decompresses
+`qrels.t10legallearn` again from the verified `.gz`.
 
 ## Run
 
@@ -165,6 +166,12 @@ uv run python -m cull coverage-sim   # interval coverage on simulated lakes (~30
 uv run pytest                    # unit, leakage, property and synthetic smoke tests
 uv run pytest -m data            # step-4 pass rules on the real data (needs CULL_DATA)
 ```
+
+With the `uv sync` above, `uv run pytest` (no `CULL_DATA`) runs 71 passed, 28
+skipped, 3 xfailed: the skips are the 12 `data` tests and 16 that need extras
+not installed. To run every test, as CI does:
+`uv sync --extra dev --extra dense --extra track --extra claude && uv run pytest`
+(144 passed, 12 skipped, 3 xfailed without `CULL_DATA`).
 
 The `data` tests run whenever `CULL_DATA` is set (so `uv run pytest` runs them
 too after the `export` above) and skip themselves otherwise. Two of them fail,

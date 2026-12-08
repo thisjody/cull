@@ -180,7 +180,10 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     fsynced as it lands (a torn last line is ended before appending); a rerun
     skips keys with an error-free judgment and retries the rest; a failed call is
     recorded as an error category and the run goes on; after 8 rate-limit,
-    usage-limit or authentication errors in a row the queue stops.
+    usage-limit or authentication errors in a row the queue stops. An
+    authentication error is an API status of 401 or 403, or the CLI's own
+    words for a failed login ("Invalid API key", "Please run /login", "Not
+    logged in", unauthorized, forbidden, auth).
   - **Sealed split (judge-kit, pinned commit).** Per request, the 0/1 seed
     documents split 60/40 into tune and held-out (seed 1, stratified by label);
     the held-out ids are sealed by hash before any prompt runs. A rerun checks
@@ -198,8 +201,10 @@ All settings were fixed before scoring, and nothing was tuned on test results.
       relevant and 150 not-relevant tune documents, seed 20261203) with round
       N's rubric; rounds 1-3 are recorded as judge-kit tuning rounds. Agreement,
       recall, specificity (Wilson), kappa and AUC per request.
-    - `--phase heldout --round N`: refuses while any scored tuning round has
-      documents without a judgment, and any N but the pre-registered pick
+    - `--phase heldout --round N`: refuses while any tuning round was started
+      (its judgments file exists) without a results file, has documents
+      without a judgment, or has results recorded for a config other than that
+      round's current one; and any N but the pre-registered pick
       (best mean per-request balanced accuracy, ties to the earlier round);
       freezes it, judges every held-out document, opens the sealed set once and
       keeps its labels, written atomically after each open. If a run dies
@@ -209,10 +214,13 @@ All settings were fixed before scoring, and nothing was tuned on test results.
     - `--phase test --round N`: needs every vault opened for that config, the
       hybrid's bands frozen, and the qrels file byte-identical (sha256) to the
       one recorded when they were frozen; otherwise it exits nonzero before any
-      call. It pauses after about 1,000 error-free judgments with
-      a `== usage-check` line and exit 3, and carries on only with
-      `--past-usage-check`. Exit 4 means a limit or a failed login stopped it, exit 5
-      that some documents still have no judgment; a rerun resumes either way.
+      call. Each invocation without `--past-usage-check` may make up to
+      1,000 calls less the error-free judgments already on file; when it has
+      made them all and documents remain, it pauses with a `== usage-check`
+      line and exit 3, and carries on only with `--past-usage-check`. Exit 4
+      means a limit or a failed login stopped it (checked first, so a stop
+      never reads as the pause), exit 5 that some documents still have no
+      judgment; a rerun resumes either way.
 - **Hybrid** (`cull.hybrid`; `cull linear-full`, `cull hybrid-freeze`,
   `cull hybrid`). The linear model scores the whole collection and ranks it
   without the request's seed documents (they are outside the estimator's

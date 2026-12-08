@@ -206,18 +206,28 @@ def score(responsive: bool, confidence: float) -> float:
 
 # A failed login, as the CLI and the API word it: "Invalid API key · Please run /login",
 # "Not logged in", "API Error: 401 ...", an expired OAuth token, an authentication_error.
-_AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden", "auth")
+# Words, not fragments: "auth" alone or in "OAuth", never inside "author-utils".
+_AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden")
+_AUTH_WORDS = re.compile(r"\b(?:o?auth|authentication(?:_error)?)\b")
 _AUTH_STATUS = re.compile(r"(?:api error|status)[: ]+40[13]\b")  # "API Error: 401 ...", not any 401 in the text
+# A limit code only in a status context ("API Error: 429 ...") or as the status itself, never
+# inside other numbers or text ("cli.js:4291:12", "read 1529 bytes").
+_LIMIT_STATUS = re.compile(r"(?:api error|status)[: ]+(429|529)\b")
 
 
 def _kind(text: str, status: int | None = None) -> str:
     if status in (401, 403):
         return "auth"
     t = text.lower()
-    for k in ("rate limit", "usage limit", "overloaded", "429", "529", "timeout"):
+    for k in ("rate limit", "usage limit", "overloaded"):
         if k in t:
             return k.replace(" ", "_")
-    if any(k in t for k in _AUTH_PHRASES) or _AUTH_STATUS.search(t):
+    m = _LIMIT_STATUS.search(t)
+    if status in (429, 529) or m:
+        return str(status) if status in (429, 529) else m.group(1)
+    if "timeout" in t:
+        return "timeout"
+    if any(k in t for k in _AUTH_PHRASES) or _AUTH_WORDS.search(t) or _AUTH_STATUS.search(t):
         return "auth"
     return "other"
 

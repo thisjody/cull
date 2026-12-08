@@ -85,3 +85,40 @@ def test_the_dos2unix_fallback_converts_files_in_place_and_stdin(tmp_path, monke
     )
     raw, qrels, run, work = _toolkit(tmp_path, monkeypatch, script)
     assert nist.run_toolkit(raw, qrels, run, work).read_bytes() == b"a\nb\nc\nd\n"
+
+
+# ---------------------------------------------------------------- desk review of the round-7 diff
+
+LIMIT_WORDINGS = [
+    ("Request failed with status code 429", "429"),
+    ("HTTP 429 Too Many Requests", "429"),
+    ("Error: 429", "429"),
+    ("API Error (429 Too Many Requests)", "429"),
+    ("error 529", "529"),
+    ("status_code: 529", "529"),
+    ("Too Many Requests", "429"),
+    ("rate_limit_error", "rate_limit"),
+]
+
+
+@pytest.mark.parametrize(("text", "kind"), LIMIT_WORDINGS)
+def test_text_only_limit_wordings_still_stop(text, kind):
+    """The CLI runner classifies stdout+stderr with no status: these wordings are limits."""
+    from cull.contenders import claude_judge as J
+
+    assert J._kind(text) == kind, text
+    assert any(k in kind for k in J.STOP_KINDS), kind
+
+
+@pytest.mark.parametrize("status", ["429", "529"])
+def test_a_limit_status_given_as_a_string_still_stops(status):
+    from cull.contenders import claude_judge as J
+
+    assert J.parse_reply(_cli_error("Request failed", status)).error == f"cli_error:{status}"
+
+
+@pytest.mark.parametrize("text", ["Authorization failed", "Failed to authenticate"])
+def test_authorization_wordings_are_auth(text):
+    from cull.contenders import claude_judge as J
+
+    assert J._kind(text) == "auth", text

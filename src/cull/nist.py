@@ -44,7 +44,7 @@ class ToolkitRefused(RuntimeError):
     """NIST's toolkit was not run: its files don't match the pinned digests, or can't be checked."""
 
 
-def _verified_toolkit(toolkit_dir: str | Path) -> dict[str, bytes]:
+def verified_toolkit(toolkit_dir: str | Path) -> dict[str, bytes]:
     """Each toolkit file's bytes, read once, checked against EXPECTED_SUMS. Raises ToolkitRefused."""
     expected = Path(EXPECTED_SUMS)
     if not expected.is_file():
@@ -91,13 +91,13 @@ def write_run(path: str | Path, runs: dict[int, tuple[np.ndarray, np.ndarray]], 
 
 def run_toolkit(toolkit_dir: str | Path, qrels: str | Path, run: str | Path, workdir: str | Path) -> Path:
     """Run dolegal10eval in `workdir`. Returns the path of the .table file."""
-    files = _verified_toolkit(toolkit_dir)
+    files = verified_toolkit(toolkit_dir)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="scratch-", dir=workdir))  # mode 0700
     try:
         # The script runs with cwd=workdir, so a relative path names the private directory
-        # (mkdtemp's name is letters, digits and _ ; nothing for the shell to split or expand).
+        # (mkdtemp's name is letters, digits, _ and -; nothing for the shell to split or expand).
         script = files["dolegal10eval"].replace(b"/tmp/", f"./{scratch.name}/".encode())
         if b"/tmp" in script:
             raise ToolkitRefused("refusing to run NIST's toolkit: /tmp is still named in the script after the rewrite")

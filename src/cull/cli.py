@@ -153,6 +153,10 @@ def cmd_bm25(args) -> None:
     from cull.track import scoring_run
 
     p = _paths()
+    try:  # NIST's toolkit must match the pinned digests; checked before the long index build
+        nist.verified_toolkit(p["raw"])
+    except nist.ToolkitRefused as e:
+        raise SystemExit(str(e)) from None
     qrels = D.read_qrels(p["qrels"])
     seed = D.read_seed(p["seed"])
     samples = _samples(qrels, seed)

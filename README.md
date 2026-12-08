@@ -170,11 +170,11 @@ uv run pytest                    # unit, leakage, property and synthetic smoke t
 uv run pytest -m data            # step-4 pass rules on the real data (needs CULL_DATA)
 ```
 
-With the `uv sync` above, `uv run pytest` (no `CULL_DATA`) runs 137 passed, 47
+With the `uv sync` above, `uv run pytest` (no `CULL_DATA`) runs 145 passed, 47
 skipped, 3 xfailed: the skips are the 12 `data` tests and 35 that need extras
 not installed. To run every test, as CI does:
 `uv sync --extra dev --extra dense --extra track --extra claude && uv run pytest`
-(229 passed, 12 skipped, 3 xfailed without `CULL_DATA`).
+(237 passed, 12 skipped, 3 xfailed without `CULL_DATA`).
 
 The `data` tests run whenever `CULL_DATA` is set (so `uv run pytest` runs them
 too after the `export` above) and skip themselves otherwise. Two of them fail,

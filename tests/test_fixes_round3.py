@@ -4,6 +4,7 @@ No network, no real data, no model."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -62,47 +63,6 @@ def test_compare_names_the_contenders_it_skipped_on_stderr(tmp_path, monkeypatch
 
 
 # ---------------------------------------------------------------- 3, 5, 6, 7: claude-run
-
-
-@pytest.fixture
-def cworld(tmp_path, monkeypatch):
-    pytest.importorskip("judge_kit")
-    pytest.importorskip("mlflow")
-    import pandas as pd
-
-    from cull import cli, track
-    from cull import data as D
-    from cull.contenders import claude_judge as J
-    from test_claude_judge import fake_reply
-
-    raw = tmp_path / "raw"
-    raw.mkdir()
-    rows, qrows = [], []
-    for t in D.TOPICS:
-        for i in range(40):
-            d = f"3.{t}.{i}"
-            rows.append(f"{d},{t},{int(i % 3 == 0)},{d}\n")
-        for i in range(40, 60):
-            qrows.append(f"{t}:3.{t}.{i} 100 {int(i % 4 == 0)}\n")
-    (raw / "seed.csv").write_text("".join(rows))
-    (raw / "qrels.t10legallearn").write_text("".join(qrows))
-    pd.DataFrame({"docid": ["x"], "text": [""]}).to_parquet(tmp_path / "corpus.parquet")
-    monkeypatch.setenv("CULL_DATA", str(tmp_path))
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path / 'm.db'}")
-    monkeypatch.setattr(track, "MLRUNS", tmp_path)
-    monkeypatch.setattr(cli, "_claude_texts", lambda ids: ({i: f"text of {i}" for i in ids}, "rev"))
-    monkeypatch.setattr(cli, "_claude_cli_version", lambda: "test")
-    state = {"calls": [], "bad": set(), "bad_first": 0}
-
-    def runner(argv, stdin, cwd):
-        state["calls"].append(stdin)
-        if len(state["calls"]) <= state["bad_first"] or stdin.rsplit(" ", 1)[-1] in state["bad"]:
-            return fake_reply(result="no json here")
-        n = int(stdin.rsplit(".", 1)[1])
-        return fake_reply(result=json.dumps({"likelihood": 80 if n % 3 == 0 else 20, "reason": "r"}))
-
-    monkeypatch.setattr(J, "subprocess_runner", runner)
-    return tmp_path, state
 
 
 def _through_heldout(cli):
@@ -317,6 +277,8 @@ def _fetch_env(tmp_path, nist_mode="same"):
     lines = []
     for f in FILES + OTHER:
         (raw / f).write_bytes(f"fake {f}\n".encode())
+    # the judgments: a real gzip whose content is the decompressed file (fetch.sh decompresses it)
+    (raw / "qrels.t10legallearn.gz").write_bytes(gzip.compress((raw / "qrels.t10legallearn").read_bytes(), mtime=0))
     for f in FILES:
         lines.append(f"{hashlib.sha256((raw / f).read_bytes()).hexdigest()}  {f}\n")
     (scripts / "SHA256SUMS.expected").write_text("".join(lines))

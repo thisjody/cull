@@ -147,3 +147,28 @@ def test_readme_claude_extras_keep_dev():
     note = readme[i : readme.index("\n", readme.index("CULL_CLAUDE_BIN", i))]
     assert "--extra dev" in note or "in addition" in note
 
+
+
+# ---------------------------------------------------------------- desk review of the round-6 diff
+
+
+def test_bm25_refuses_a_tampered_toolkit_before_any_work(tmp_path, monkeypatch):
+    """The digest check runs first and exits with a message, not a traceback after the index build."""
+    from cull import cli
+
+    raw, qrels, run, work = _toolkit(tmp_path, monkeypatch, "#!/bin/bash\n")
+    (raw / "calc2.c").write_text("tampered\n")
+    monkeypatch.setenv("CULL_DATA", str(tmp_path))  # no qrels, seed or corpus: any other work fails first
+    with pytest.raises(SystemExit, match="calc2.c"):
+        cli.main(["bm25"])
+
+
+def test_fetch_removes_the_decompressed_qrels_when_a_digest_fails(tmp_path):
+    """raw/qrels.t10legallearn comes only from a verified .gz; after a failed check none is left in raw/."""
+    scripts, data, raw, env = _fetch_env(tmp_path)
+    assert (raw / "qrels.t10legallearn").exists()
+    (raw / "qrels.t10legallearn.gz").write_bytes(b"tampered\n")
+    r = _fetch(scripts, data, env)
+    assert r.returncode == 1
+    assert not (raw / "qrels.t10legallearn").exists()
+    assert (raw / "rejected" / "qrels.t10legallearn.gz").exists()

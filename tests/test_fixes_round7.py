@@ -20,7 +20,8 @@ def _cli_error(result, status):
 
 # ---------------------------------------------------------------- 1: fragments are not limits or logins
 
-CRASHES = ["TypeError at cli.js:4291:12", "read 1529 bytes", "Cannot find module author-utils"]
+CRASHES = ["TypeError at cli.js:4291:12", "read 1529 bytes", "Cannot find module author-utils",
+           "TypeError at src/rate_limit.js:12", "TypeError: Cannot read properties of undefined (reading 'authorization')"]
 
 
 @pytest.mark.parametrize("text", CRASHES)
@@ -98,6 +99,9 @@ LIMIT_WORDINGS = [
     ("status_code: 529", "529"),
     ("Too Many Requests", "429"),
     ("rate_limit_error", "rate_limit"),
+    ("statusCode: 429", "429"),
+    ('{"status":429,"error":"x"}', "429"),
+    ("HTTP/2 529", "529"),
 ]
 
 
@@ -122,3 +126,9 @@ def test_authorization_wordings_are_auth(text):
     from cull.contenders import claude_judge as J
 
     assert J._kind(text) == "auth", text
+
+
+def test_a_malformed_string_status_does_not_crash():
+    from cull.contenders import claude_judge as J
+
+    assert J.parse_reply(_cli_error("Request failed", "\u00b2")).error == "cli_error:other"

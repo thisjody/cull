@@ -207,24 +207,25 @@ def score(responsive: bool, confidence: float) -> float:
 # A failed login, as the CLI and the API word it: "Invalid API key · Please run /login",
 # "Not logged in", "API Error: 401 ...", an expired OAuth token, an authentication_error.
 # Words, not fragments: "auth" alone or in "OAuth", never inside "author-utils".
-_AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden")
-_AUTH_WORDS = re.compile(r"\b(?:o?auth|authenticat(?:e|ion)(?:_error)?|authori[sz]ation)\b")
+_AUTH_PHRASES = ("invalid api key", "/login", "not logged in", "unauthorized", "forbidden",
+                 "authorization failed", "failed to authenticate", "authentication failed")
+_AUTH_WORDS = re.compile(r"\b(?:o?auth|authentication(?:_error)?)\b")
 _AUTH_STATUS = re.compile(r"(?:api error|status)[: ]+40[13]\b")  # "API Error: 401 ...", not any 401 in the text
 # A limit code only as the status itself or in a status context ("API Error: 429", "status code
 # 429", "HTTP 429", "Error: 529"), never inside other numbers or text ("cli.js:4291:12", "read 1529
-# bytes"). "Too Many Requests" is 429's reason phrase.
-_LIMIT_STATUS = re.compile(r"\b(?:error|status|status[ _]code|code|http)[: (=]*(429|529)\b")
+# bytes"). "Too Many Requests" is 429's reason phrase. Also "statusCode: 429", {"status":429}, "HTTP/2 529".
+_LIMIT_STATUS = re.compile(r"\b(?:error|status|status[ _]?code|code|http(?:/[\d.]+)?)[\"']?[: (=]*(429|529)\b")
 
 
 def _kind(text: str, status: int | str | None = None) -> str:
     if isinstance(status, str):  # the CLI's api_error_status, should it arrive as text
-        status = int(status) if status.strip().isdigit() else None
+        status = int(status) if status.strip().isascii() and status.strip().isdigit() else None
     if status in (401, 403):
         return "auth"
     t = text.lower()
-    for k in ("rate limit", "rate_limit", "usage limit", "overloaded"):
+    for k in ("rate limit", "rate_limit_error", "usage limit", "overloaded"):
         if k in t:
-            return k.replace(" ", "_")
+            return "rate_limit" if k == "rate_limit_error" else k.replace(" ", "_")
     if status in (429, 529):
         return str(status)
     m = _LIMIT_STATUS.search(t)

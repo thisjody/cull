@@ -45,6 +45,23 @@ def test_limit_abort_before_the_usage_check_exits_4_not_3(cworld, monkeypatch):
     assert out["stopped_on_limit_errors"] and not out.get("paused_at_usage_check")
 
 
+def test_a_limit_stop_that_lands_on_the_budget_is_still_exit_4(cworld, monkeypatch):
+    """The 8th limit error in a row is also the last call the budget allows: still exit 4, not 3."""
+    from cull import cli
+    from cull.contenders import claude_judge as J
+
+    tmp, state = cworld
+    _to_test_phase(cli)
+    monkeypatch.setattr(cli, "TEST_USAGE_CHECK_CALLS", 8)
+    sent = []
+    monkeypatch.setattr(J, "subprocess_runner", lambda argv, stdin, cwd: (sent.append(stdin), LIMIT_REPLY)[1])
+    with pytest.raises(SystemExit) as e:
+        cli.main(["claude-run", "--phase", "test", "--round", "0", "--workers", "1"])
+    assert len(sent) == 8
+    assert e.value.code == 4
+    assert not json.loads((tmp / "results" / "claude_test.json").read_text()).get("paused_at_usage_check")
+
+
 def test_errors_left_under_the_usage_check_exit_5_not_3(cworld):
     """A run that judged every item it was allowed (well under the check) but left errors is exit 5."""
     from cull import cli
